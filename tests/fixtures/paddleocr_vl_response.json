@@ -1,0 +1,245 @@
+{
+ "logId": "77fb4c05-f28c-4607-9b1b-a78b10a63771",
+ "result": {
+  "layoutParsingResults": [
+   {
+    "prunedResult": {
+     "page_count": null,
+     "width": 1415,
+     "height": 2000,
+     "model_settings": {
+      "use_doc_preprocessor": false,
+      "use_layout_detection": true,
+      "use_chart_recognition": false,
+      "use_seal_recognition": false,
+      "use_ocr_for_image_block": false,
+      "format_block_content": false,
+      "merge_layout_blocks": true,
+      "use_layout_deform": false,
+      "markdown_ignore_labels": [
+       "number",
+       "footnote",
+       "header",
+       "header_image",
+       "footer",
+       "footer_image",
+       "aside_text"
+      ],
+      "return_layout_polygon_points": true
+     },
+     "parsing_res_list": [
+      {
+       "block_label": "text",
+       "block_content": "FACTURE F-2026-0142",
+       "block_bbox": [
+        68,
+        82,
+        384,
+        116
+       ],
+       "block_id": 0,
+       "block_order": 1,
+       "group_id": 0,
+       "block_quad": [
+        [
+         67.85470581054688,
+         81.57351684570312
+        ],
+        [
+         384.1690673828125,
+         81.70113372802734
+        ],
+        [
+         384.1715087890625,
+         116.43704986572266
+        ],
+        [
+         68.03375244140625,
+         116.29984283447266
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "ACME SAS",
+       "block_bbox": [
+        67,
+        148,
+        228,
+        184
+       ],
+       "block_id": 1,
+       "block_order": 2,
+       "group_id": 1,
+       "block_quad": [
+        [
+         66.93982696533203,
+         148.37457275390625
+        ],
+        [
+         228.4766845703125,
+         148.4853057861328
+        ],
+        [
+         228.43739318847656,
+         183.68692016601562
+        ],
+        [
+         67.07308197021484,
+         183.47007751464844
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "Total TTC : 300,00 EUR",
+       "block_bbox": [
+        68,
+        215,
+        385,
+        252
+       ],
+       "block_id": 2,
+       "block_order": 3,
+       "group_id": 2,
+       "block_quad": [
+        [
+         68.24201965332031,
+         214.78863525390625
+        ],
+        [
+         384.7834167480469,
+         215.05775451660156
+        ],
+        [
+         384.895263671875,
+         252.2931365966797
+        ],
+        [
+         68.33370971679688,
+         252.14352416992188
+        ]
+       ]
+      }
+     ],
+     "layout_det_res": {
+      "boxes": [
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.8337929844856262,
+        "coordinate": [
+         68,
+         82,
+         384,
+         116
+        ],
+        "order": 1,
+        "quad": [
+         [
+          67.85470581054688,
+          81.57351684570312
+         ],
+         [
+          384.1690673828125,
+          81.70113372802734
+         ],
+         [
+          384.1715087890625,
+          116.43704986572266
+         ],
+         [
+          68.03375244140625,
+          116.29984283447266
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.8257218599319458,
+        "coordinate": [
+         67,
+         148,
+         228,
+         184
+        ],
+        "order": 2,
+        "quad": [
+         [
+          66.93982696533203,
+          148.37457275390625
+         ],
+         [
+          228.4766845703125,
+          148.4853057861328
+         ],
+         [
+          228.43739318847656,
+          183.68692016601562
+         ],
+         [
+          67.07308197021484,
+          183.47007751464844
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.8885335326194763,
+        "coordinate": [
+         68,
+         215,
+         385,
+         252
+        ],
+        "order": 3,
+        "quad": [
+         [
+          68.24201965332031,
+          214.78863525390625
+         ],
+         [
+          384.7834167480469,
+          215.05775451660156
+         ],
+         [
+          384.895263671875,
+          252.2931365966797
+         ],
+         [
+          68.33370971679688,
+          252.14352416992188
+         ]
+        ]
+       }
+      ],
+      "warp_params": [
+       -0.1205902099609375,
+       0.9999725818634033,
+       -3.3187754154205322,
+       -0.003251661779358983,
+       0.0030042745638638735
+      ]
+     }
+    },
+    "markdown": {
+     "text": "FACTURE F-2026-0142\n\nACME SAS\n\nTotal TTC : 300,00 EUR",
+     "images": {}
+    },
+    "outputImages": {
+     "layout_det_res": ""
+    },
+    "inputImage": ""
+   }
+  ],
+  "dataInfo": {
+   "width": 1415,
+   "height": 2000,
+   "type": "image"
+  }
+ },
+ "errorCode": 0,
+ "errorMsg": "Success"
+}

@@ -1,0 +1,21 @@
+{
+ "id": "chatcmpl-fixture",
+ "object": "chat.completion",
+ "model": "qwen3.8-27b",
+ "choices": [
+  {
+   "index": 0,
+   "finish_reason": "stop",
+   "message": {
+    "role": "assistant",
+    "reasoning": null,
+    "content": "{\n  \"type\": \"invoice\",\n  \"occurred_at\": \"2026-11-20\",\n  \"summary\": \"Website redesign invoice from Lumen Studio.\",\n  \"parties\": [\n    {\n      \"name\": \"Lumen Studio SAS\",\n      \"kind\": \"company\",\n      \"role\": \"seller\",\n      \"ref\": 2,\n      \"identifiers\": {\n        \"siren\": [\n          \"12345678900012\"\n        ],\n        \"eik\": [],\n        \"vat\": [],\n        \"iban\": [\n          \"FR7630006000011234567890189\"\n        ],\n        \"emails\": [],\n        \"phones\": [],\n        \"domains\": []\n      }\n    },\n    {\n      \"name\": \"Atelier Exemple\",\n      \"kind\": \"company\",\n      \"role\": \"buyer\",\n      \"ref\": 3,\n      \"identifiers\": {\n        \"siren\": [],\n        \"eik\": [],\n        \"vat\": [],\n        \"iban\": [],\n        \"emails\": [],\n        \"phones\": [],\n        \"domains\": []\n      }\n    }\n  ],\n  \"amounts\": {\n    \"net\": 1028.8,\n    \"tax\": 205.76,\n    \"gross\": 1234.56,\n    \"currency\": \"EUR\"\n  },\n  \"fields\": {\n    \"number\": \"F-2026-117\",\n    \"due_date\": \"2026-12-15\"\n  },\n  \"facts\": [\n    {\n      \"subject\": \"Lumen Studio SAS\",\n      \"predicate\": \"payment_due\",\n      \"object\": \"Atelier Exemple\",\n      \"value\": \"1 234,56 € due\",\n      \"happens_at\": \"2026-12-15\",\n      \"ref\": 5\n    }\n  ],\n  \"links\": [\n    {\n      \"from\": \"Atelier Exemple\",\n      \"type\": \"client_of\",\n      \"to\": \"Lumen Studio SAS\",\n      \"ref\": 3\n    }\n  ],\n  \"bank_lines\": []\n}"
+   }
+  }
+ ],
+ "usage": {
+  "prompt_tokens": 412,
+  "completion_tokens": 236,
+  "total_tokens": 648
+ }
+}

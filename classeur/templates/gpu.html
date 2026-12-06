@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}GPU · papertight{% endblock %}
+{% block head %}
+<style>
+{% include "_gpu_style.html" %}
+  #engine { margin-left: auto; padding: 0 .6ch; border-radius: 3px; }
+  #engine.ready { color: var(--low); }
+  #engine.loading { color: var(--mid); }
+  #engine.down { color: var(--high); }
+  #engine.flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: var(--low); color: var(--ground); } }
+
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: .9rem; }
+  #gpu { grid-row: span 2; border-color: var(--gpu); } #gpu legend { color: var(--gpu); }
+  #cpu { border-color: var(--cpu); } #cpu legend { color: var(--cpu); }
+  #mem { border-color: var(--mem); } #mem legend { color: var(--mem); }
+  #net { grid-column: 1 / -1; border-color: var(--net); } #net legend { color: var(--net); }
+  .stale fieldset { opacity: .45; }
+
+  .graph.down { background-image: linear-gradient(to top, #2f6f8a, var(--net)); }
+  .graph.up { background-image: linear-gradient(to top, #5b4a8a, var(--gpu)); }
+  .net { display: grid; grid-template-columns: 1fr 1fr; gap: 3ch; }
+  .net > div { min-width: 0; }  /* else a graph sizes its column, which sizes the graph… */
+
+  @media (max-width: 760px) {
+    .grid, .net { grid-template-columns: 1fr; }
+    #gpu { grid-row: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { #engine.flash { animation: none; } }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <strong>{{ session.gpu }}</strong>
+  <span class="dim">vast {{ session.instance_id }}</span>
+  <span>${{ "%.2f" | format(session.price_per_hr) }}/h</span>
+  <span>rented <span id="elapsed">-</span></span>
+  <span>spent <strong id="cost">-</strong></span>
+  <span id="engine" class="dim">connecting…</span>
+  <button id="sound" type="button" aria-pressed="false">🔕 sound off</button>
+</header>
+
+<div class="grid">
+  <fieldset id="gpu">
+    <legend>gpu</legend>
+    <div class="row spread"><span id="gpu-name" class="dim">-</span><span id="temp">-</span></div>
+    <div class="row"><span class="big" id="util">-</span></div>
+    <pre class="graph" id="util-graph" data-rows="7" aria-hidden="true"></pre>
+    <div class="row"><span class="k">power</span><span class="bar" id="power-bar"><span class="fill"></span><span class="empty"></span></span><span class="v" id="power">-</span></div>
+    <div class="row"><span class="k">vram</span><span class="bar" id="vram-bar"><span class="fill"></span><span class="empty"></span></span><span class="v" id="vram">-</span></div>
+  </fieldset>
+
+  <fieldset id="cpu">
+    <legend>cpu</legend>
+    <pre class="graph" id="cpu-graph" data-rows="4" aria-hidden="true"></pre>
+    <div class="row spread"><span class="big" id="cpu-pct">-</span><span class="dim" id="cores">-</span></div>
+  </fieldset>
+
+  <fieldset id="mem">
+    <legend>mem</legend>
+    <div class="row"><span class="k">used</span><span class="bar" id="mem-bar"><span class="fill"></span><span class="empty"></span></span><span class="v" id="mem-v">-</span></div>
+  </fieldset>
+
+  <fieldset id="net">
+    <legend>net</legend>
+    <div class="net">
+      <div>
+        <div class="row spread"><span>↓ <span id="rx-rate">-</span></span><span class="dim">total <span id="rx">-</span></span></div>
+        <pre class="graph down" id="rx-graph" data-rows="3" aria-hidden="true"></pre>
+      </div>
+      <div>
+        <div class="row spread"><span>↑ <span id="tx-rate">-</span></span><span class="dim">total <span id="tx">-</span></span></div>
+        <pre class="graph up" id="tx-graph" data-rows="3" aria-hidden="true"></pre>
+      </div>
+    </div>
+  </fieldset>
+</div>
+
+<script>
+(function () {
+  const S = {{ session | tojson }}, BOX = {{ box | tojson }};
+{% include "_gpu_draw.html" %}
+  const hist = {util: [], cpu: [], rx: [], tx: []};
+
+  const push = (key, v) => { hist[key].push(v); if (hist[key].length > HISTORY) hist[key].shift(); };
+
+  function status(text, cls) { const e = $("engine"); e.textContent = text; e.className = cls; }
+
+  let lastEngine = null;
+  window.onSample = function (d) {
+    document.body.classList.remove("stale");
+    if (lastEngine === false && d.engine) {  // only a change seen on this page; no chime if it was already ready
+      window.chime();
+      $("engine").classList.remove("flash"); void $("engine").offsetWidth;
+    }
+    status(d.engine ? "● ready" : "○ loading", d.engine ? "ready" : "loading");
+    if (lastEngine === false && d.engine) $("engine").classList.add("flash");
+    lastEngine = d.engine;
+    document.title = (d.engine ? "● " : "○ ") + "GPU · papertight";
+
+    const g = d.gpu || {}, cpu = d.cpu || {}, net = d.net || {};  // a panel whose reading failed shows "-"
+    push("util", g.util); push("cpu", cpu.percent); push("rx", net.rx_rate); push("tx", net.tx_rate);
+    $("gpu-name").textContent = g.name || "no reading from nvidia-smi";
+    $("temp").textContent = g.temp == null ? DASH : g.temp.toFixed(0) + "°C";
+    $("temp").style.color = g.temp == null ? "" : g.temp < 70 ? "var(--low)" : g.temp < 83 ? "var(--mid)" : "var(--high)";
+    $("util").textContent = g.util == null ? DASH : g.util.toFixed(0) + "%";
+    graph($("util-graph"), hist.util, 100);
+    bar($("power-bar"), g.power != null && g.power_limit ? g.power / g.power_limit : null);
+    $("power").textContent = fixed(g.power, 0) + "/" + fixed(g.power_limit, 0) + " W";
+    bar($("vram-bar"), g.vram_used != null && g.vram_total ? g.vram_used / g.vram_total : null);
+    $("vram").textContent = (g.vram_used == null ? DASH : (g.vram_used / 1024).toFixed(1)) + "/" +
+                            (g.vram_total == null ? DASH : (g.vram_total / 1024).toFixed(1)) + " GiB";
+
+    graph($("cpu-graph"), hist.cpu, 100);
+    $("cpu-pct").textContent = cpu.percent == null ? DASH : cpu.percent.toFixed(0) + "%";
+    $("cores").textContent = cpu.cores ? "of " + cores(cpu.cores) + " cores" : DASH;
+
+    bar($("mem-bar"), d.mem ? d.mem.used / d.mem.limit : null);
+    $("mem-v").textContent = d.mem ? (d.mem.used / 2 ** 30).toFixed(1) + "/" + (d.mem.limit / 2 ** 30).toFixed(1) + " GiB" : DASH;
+
+    for (const k of ["rx", "tx"]) {  // each direction scales to its own peak
+      graph($(k + "-graph"), hist[k]);
+      $(k + "-rate").textContent = rate(net[k + "_rate"]);
+      $(k).textContent = bytes(net[k]);
+    }
+  };
+
+  function clock() {
+    if (!S.created_at) return;
+    const t = since(S.created_at);
+    $("elapsed").textContent = t.text;
+    $("cost").textContent = "$" + (t.hours * S.price_per_hr).toFixed(2);
+  }
+  clock(); setInterval(clock, 1000);
+
+  const es = new EventSource("/gpu/stream?box=" + encodeURIComponent(BOX));
+  es.onmessage = e => window.onSample(JSON.parse(e.data));
+  es.addEventListener("down", e => { status(e.data, "down"); document.body.classList.add("stale"); });
+  es.onerror = () => {  // CLOSED = this box was returned (204): back to the cards
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 5000);
+  };
+})();
+</script>
+{% endblock %}

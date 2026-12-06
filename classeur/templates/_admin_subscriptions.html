@@ -1,0 +1,93 @@
+{# The Subscriptions view of admin_telemetry.html: who is on a plan and why, checkouts against payments in the
+   window, and what Polar sent. Plans are changed on the People view. #}
+{% set span = windows[period][0]|lower %}
+{% set opened = subs.checkouts.values()|sum %}
+<dl class="sheet strip" aria-label="Subscriptions">
+  <div><dt>Recurring revenue</dt><dd>€{{ '%.2f'|format(money.mrr) }}</dd><span class="sub">A month, before Polar's fee and VAT</span></div>
+  <div><dt>Paying workspaces</dt><dd>{{ money.paying }}</dd><span class="sub">{% for plan, n in money.plans.items() %}{{ n }} {{ plan }}{{ ', ' if not loop.last }}{% else %}Nobody pays yet{% endfor %}</span></div>
+  <div><dt>Checkouts opened</dt><dd>{{ opened }}</dd><span class="sub">{{ subs.started }} became a subscription, {{ span }}</span></div>
+  <div><dt>Past due</dt><dd>{{ money.past_due }}</dd><span class="sub">{{ money.canceling }} ending at the period's end</span></div>
+  <div><dt>On a plan you gave</dt><dd>{{ money.comped }}</dd><span class="sub">Set on the People view, no payment</span></div>
+</dl>
+
+<div class="section-title"><h2>Workspaces on a plan</h2><span class="soft">Yours is left out. <a href="{{ url(tab='people') }}">Change a plan</a></span></div>
+{% if subs.teams %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Workspace</th><th>Plan</th><th>Why</th><th>State</th><th>Renews or ends</th><th>Paying since</th><th class="number">A month</th></tr></thead>
+      <tbody>
+        {% for t in subs.teams %}
+          <tr>
+            <td><strong>{{ t.name }}</strong><br><span class="soft">Team {{ t.team }}</span></td>
+            <td><span class="pill {{ 'live' if t.paying else '' }}">{{ 'Founding' if t.founding else t.plan|capitalize }}</span>{% if t.sub_interval and t.paying %} <span class="soft">billed by the {{ t.sub_interval }}</span>{% endif %}</td>
+            <td>{% if t.plan_source == 'override' %}You set it{% if t.plan_override_until %}, until {{ t.plan_override_until.strftime('%Y-%m-%d') }}{% endif %}{% elif t.plan_source == 'polar' %}Paid through Polar{% else %}Free again{% endif %}</td>
+            <td>{% if (t.sub_status or 'none') == 'none' %}<span class="soft">No subscription</span>{% else %}<span class="pill {{ 'error' if t.sub_status in ('past_due', 'unpaid') else 'warning' if t.cancel_at_period_end or t.sub_status in ('canceled', 'revoked', 'paused') else 'live' if t.sub_status in ('active', 'trialing') else '' }}">{{ t.sub_status|replace('_', ' ') }}</span>{% endif %}{% if t.cancel_at_period_end %} <span class="soft">will not renew</span>{% endif %}</td>
+            <td>{% if t.current_period_end %}<time>{{ t.current_period_end.strftime('%Y-%m-%d') }}</time>{% else %}<span class="soft">-</span>{% endif %}</td>
+            <td>{% if t.paid_at %}<time>{{ t.paid_at.strftime('%Y-%m-%d') }}</time>{% else %}<span class="soft">-</span>{% endif %}</td>
+            <td class="number">{{ '€' ~ '%.2f'|format(t.monthly) if t.paying else '-' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="empty">Nobody is on a plan yet. A workspace shows here when it pays through Polar or when you give it a plan on the People view.</p>
+{% endif %}
+
+<div class="section-title"><h2>What Polar sent</h2><span class="soft">The last {{ subs.log|length }} messages kept</span></div>
+{% if subs.log %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Received (UTC)</th><th>Message</th><th>Workspace</th><th>Plan after it</th><th>Note</th></tr></thead>
+      <tbody>
+        {% for e in subs.log %}
+          {% set s = e.summary or {} %}
+          <tr>
+            <td><time>{{ e.received_at.strftime('%m-%d %H:%M:%S') }}</time></td>
+            <td class="mono">{{ e.event_type }}</td>
+            <td>{{ e.team_name or ('Team ' ~ e.team_id if e.team_id else '-') }}</td>
+            <td>{% if s.plan %}{{ s.plan|capitalize }}{% if s.interval %}, by the {{ s.interval }}{% endif %} <span class="pill">{{ (s.status or '')|replace('_', ' ') }}</span>{% else %}<span class="soft">-</span>{% endif %}</td>
+            <td>
+              {% if s.ignored %}<span class="soft">Not about a subscription</span>
+              {% elif s.unmatched %}<span class="pill warning">No workspace found for it</span>
+              {% elif s.stale or s.stale_same_second %}<span class="soft">Older than what is known</span>
+              {% elif s.unknown_product %}<span class="pill error">Unknown product {{ s.product_id }}</span>
+              {% elif s.ignored_old_subscription %}<span class="soft">About a subscription that was replaced</span>
+              {% elif s.cancel_at_period_end %}<span class="soft">Will not renew</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="empty">Polar has sent nothing yet.</p>
+{% endif %}
+
+<div class="section-title"><h2>Billing events</h2><span class="soft">{{ total }} in the {{ span }}</span></div>
+{% if not events %}
+  <p class="empty">No checkout, portal visit or billing error in the {{ span }}.</p>
+{% else %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Time (UTC)</th><th>Event</th><th>Workspace</th><th></th></tr></thead>
+      <tbody>
+        {% for event in events %}
+          <tr>
+            <td>{{ timestamp(event) }}</td>
+            <td class="activity-cell"><strong>{{ label(event) }}</strong> {{ status(event) }}
+              <div class="meta-row">
+                {% if event.plan %}<span>{{ event.plan }}{% if event.interval %}, {{ event.interval }}{% endif %}</span>{% endif %}
+                {% if event.event_type %}<span class="mono">{{ event.event_type }}</span>{% endif %}
+                {% if event.source %}<span>after {{ event.source }}</span>{% endif %}
+                {% if event.reason or event.message %}<span>{{ (event.reason or event.message)|truncate(160, true) }}</span>{% endif %}
+              </div>
+            </td>
+            <td>{{ actor(event) }}</td>
+            <td>{{ links(event) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}

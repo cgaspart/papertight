@@ -1,0 +1,23 @@
+# Local runtime data and secrets
+data/
+.env
+.env.*
+!.env.example
+*.local
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Frontend build & packages
+web/node_modules/
+web/dist/
+web/dist-ssr/
+
+# Editor / OS noise
+.serena/
+.DS_Store
+Thumbs.db

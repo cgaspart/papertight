@@ -1,0 +1,32 @@
+  /* Shared by the GPU cards page (gpus.html) and one box in full (gpu.html). */
+  :root {
+    --ground: #13151d; --frame: #2c3246; --text: #c8d0ea; --dim: #6a7290;
+    --low: #8fcf6a; --mid: #e6b45e; --high: #f2687c;
+    --gpu: #b294f0; --cpu: #8fcf6a; --mem: #e6b45e; --net: #6fc6f0;
+  }
+  html body { background: var(--ground); color: var(--text); margin: 0; padding: 1rem 1.25rem;
+         font: 13px/1.4 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  a { color: var(--net); }
+  .dim { color: var(--dim); }
+  header { display: flex; flex-wrap: wrap; gap: .4rem 2.5ch; align-items: baseline; margin: .25rem 0 1rem; }
+  header strong { color: #fff; font-weight: 600; }
+  button { font: inherit; color: var(--text); background: none; border: 1px solid var(--frame);
+           border-radius: 3px; padding: 0 .8ch; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--net); outline-offset: 2px; }
+  fieldset { margin: 0; min-width: 0; border: 1px solid; border-radius: 7px; padding: .35rem 1ch .6rem; }
+  legend { padding: 0 .6ch; }
+
+  .row { display: flex; gap: 1ch; white-space: pre; }
+  .row > .k { width: 5ch; flex: none; color: var(--dim); }
+  .row > .v { flex: none; }
+  .spread { justify-content: space-between; }
+  .big { font-size: 1.6em; line-height: 1.1; color: #fff; }
+
+  /* Graphs and bars are block characters; the colour is a gradient clipped to the glyphs, as in btop. */
+  .graph { margin: .3rem 0; white-space: pre; line-height: 1; overflow: hidden; color: transparent;
+           background: linear-gradient(to top, var(--low), var(--mid) 55%, var(--high));
+           -webkit-background-clip: text; background-clip: text; }
+  .bar { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .bar .fill { color: transparent; background: linear-gradient(90deg, var(--low), var(--mid) 60%, var(--high));
+               background-repeat: no-repeat; -webkit-background-clip: text; background-clip: text; }
+  .bar .empty { color: var(--frame); }

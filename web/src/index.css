@@ -1,0 +1,319 @@
+@import "tailwindcss";
+
+/* Light only: dark utilities apply only under a .dark class, which nothing sets. */
+@custom-variant dark (&:where(.dark, .dark *));
+/* A computer's window that is not tall (a small laptop, a zoomed screen): Home tightens up to stay one window high. */
+@custom-variant low (@media (width >= 64rem) and (height < 44rem));
+
+/* Morning sky: the light Frutiger Aero look picked on 2026-11-25. */
+@theme {
+  --font-sans: "Hind", "Frutiger Next", "Segoe UI", "Lucida Grande", system-ui, sans-serif;
+  --color-ink: #0f172a;
+  --color-soft: #50607a;
+  --color-sky: #60a5fa;
+  /* Both are read as small text on the glass: deep enough for 4.5:1 there (measured 5.0 and 5.1). */
+  --color-leaf: #147a3b;
+  --color-wait: #8f5f00;
+  --color-lime: #dcf26c;
+  --color-edge: rgb(255 255 255 / 0.95);
+  /* Where the landing's scene goes from stacked to side by side. Landing.tsx asks the same question in useWide. */
+  --breakpoint-wide: 56.25rem;
+}
+
+html { color-scheme: light; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background:
+    radial-gradient(70% 60% at 92% 0%, #fff7c2 0%, rgb(255 247 194 / 0) 62%),
+    radial-gradient(90% 55% at 30% 112%, rgb(126 231 135 / 0.55) 0%, rgb(126 231 135 / 0) 62%),
+    linear-gradient(165deg, #fdfdfd 0%, #e8f2ff 48%, #d7ecff 100%) fixed;
+  background-attachment: fixed;
+}
+
+/* The first load, in a browser that runs scripts (index.html marks the page `boot`): what the server wrote into the
+   page stays out of sight, keeping its room, and the bubble waits in the middle of the screen. It shows only if the
+   wait lasts, so a quick load never flashes it. When the app has drawn the page (main.tsx marks it `booted`), the page
+   fades in and the bubble rises away, toward where the landing and the demo keep theirs. */
+#boot { display: none; }
+.boot #root { visibility: hidden; }
+.boot #boot, .booted #boot { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; pointer-events: none; }
+#boot > i { width: 7rem; height: 7rem; animation: show 0.4s ease-out 0.25s backwards, breathe 1.8s ease-in-out 0.25s infinite; }
+.booted #boot { opacity: 0; translate: 0 -18vh; transition: opacity 0.35s ease-out, translate 0.4s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.booted #boot > i { animation: none; }
+.boot-done #boot { display: none; visibility: hidden; }
+@keyframes breathe { 50% { scale: 1.07; } }
+
+/* Inside the app (the shell sets `app` on <html>), three colours and no more: 60% cloud white for the page and its
+   cards, 30% sky blue for the panels and what is selected, 10% lime for the one thing to press and the place you
+   are. So the app's sky has no sun and no meadow, and what was green or amber is said in blue or in ink. Red stays
+   for what went wrong. The landing keeps its own colours. */
+html.app { --color-leaf: #1d4ed8; --color-wait: var(--color-ink); --toast-done: #3b82f6; }
+html.app body { background: linear-gradient(165deg, #fdfeff 0%, #eef5ff 46%, #dbeafe 100%) fixed; }
+
+/* Whatever can be pressed says so under the pointer, once for the whole app. */
+@layer base {
+  button:not(:disabled), summary, label:has(input[type="file"]) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+}
+
+@layer components {
+  .glass {
+    background: rgb(255 255 255 / 0.56);
+    border: 1px solid var(--color-edge);
+    border-radius: 20px;
+    box-shadow: inset 0 1px 0 var(--color-edge), 0 14px 34px -22px rgb(0 20 60 / 0.55);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+  }
+  /* The 30%: a panel in sky. The side bar, Home's files, the chat's sources, what a list has selected. */
+  .glass.sky { background: linear-gradient(rgb(228 240 255 / 0.72), rgb(205 226 255 / 0.6)); }
+  /* The aero gel button: lime, with a soft sheen on its top half. */
+  .btn-lime {
+    position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+    padding: 0.6rem 1.25rem; border-radius: 999px; font-weight: 600; color: #1e293b; cursor: pointer;
+    background: linear-gradient(#f6fcb4, #dcf26c 60%, #c9e554);
+    box-shadow: inset 0 1px 0 var(--color-edge), 0 8px 18px -8px rgb(170 205 60 / 0.9);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  }
+  .btn-lime::before {
+    content: ""; position: absolute; inset: 2px 8px 52% 8px; border-radius: 999px; pointer-events: none;
+    background: linear-gradient(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.05));
+  }
+  /* Lifted under a mouse only: on a touch screen the hover would stay on after the tap. The keyboard has its ring. */
+  @media (hover: hover) and (pointer: fine) {
+    .btn-lime:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 var(--color-edge), 0 12px 22px -8px rgb(170 205 60 / 0.95); }
+  }
+  /* A press answers under the finger at once, whatever the server takes after that. */
+  .btn-lime:active, .btn-quiet:active { transform: scale(0.97); }
+  .btn-lime:disabled, .btn-quiet:disabled { opacity: 0.5; transform: none; }
+  .btn-lime:disabled { box-shadow: none; }
+  /* Sent, and the answer not here yet: a light runs across the button until it comes. */
+  .btn-lime[aria-busy="true"] { pointer-events: none; }
+  .btn-lime[aria-busy="true"]::before {
+    inset: 0; border-radius: 0; animation: sheen 1.1s linear infinite;
+    background: linear-gradient(100deg, rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0.8) 50%, rgb(255 255 255 / 0) 70%) 150% 0 / 200% 100%;
+  }
+  .btn-quiet {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.55rem 1.1rem; border-radius: 999px;
+    font-weight: 500; cursor: pointer; background: rgb(255 255 255 / 0.56); border: 1px solid var(--color-edge);
+    box-shadow: inset 0 1px 0 var(--color-edge); transition: transform 0.15s ease, opacity 0.15s ease;
+  }
+  @media (hover: hover) and (pointer: fine) { .btn-quiet:hover { background: rgb(255 255 255 / 0.85); } }
+  .field {
+    width: 100%; padding: 0.6rem 0.85rem; border-radius: 12px; background: rgb(255 255 255 / 0.8);
+    border: 1px solid rgb(15 23 42 / 0.1); outline: none;
+  }
+  .field:focus { border-color: var(--color-sky); box-shadow: 0 0 0 3px rgb(96 165 250 / 0.25); }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+
+  /* One thing at a time. A bin opened on a line: the other lines step back, so there is no doubt which one goes.
+     The period being picked: the list it will change steps back too. The parts are dimmed, not the lines, whose own
+     opacity is Motion's when they come and go. */
+  ul:has([data-slot="delete-button"]) > li > * { transition: opacity 0.2s ease; }
+  ul:has([data-slot="delete-button"][data-state="open"]) > li:not(:has([data-state="open"])) > * { opacity: 0.4; }
+  form[role="search"] ~ * { transition: opacity 0.2s ease; }
+  form[role="search"]:has([aria-haspopup="dialog"][aria-expanded="true"]) ~ * { opacity: 0.45; }
+
+  /* The liquid of what was paid, deep sky to pale, in a glass lying down: it fills from the left. Home and a
+     client's page share it. */
+  .liquid { background: linear-gradient(to top, #3b82f6, #60a5fa 50%, #bfdbfe); }
+  .tube {
+    position: relative; overflow: hidden; border-radius: 999px; border: 1px solid var(--color-edge);
+    background: linear-gradient(90deg, rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.34) 55%, rgb(255 255 255 / 0.6));
+    box-shadow: inset 0 -8px 10px -9px rgb(0 60 140 / 0.45), 0 8px 14px -12px rgb(0 20 60 / 0.6);
+  }
+  .tube > i { position: absolute; inset-block: 0; left: 0; border-radius: inherit; transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .tube::after {
+    content: ""; position: absolute; inset: 2px 6px auto 6px; height: 30%; border-radius: 999px; pointer-events: none;
+    background: rgb(255 255 255 / 0.5);
+  }
+
+  /* Home. On a phone it is a page to scroll: the greeting and the bubble, the question, what the paperwork says, then
+     the last files. On a computer it is one window high and nothing scrolls: on the left the question and, under
+     it, a sheet of sums and dates; on the right one tall sky panel where files come in and where the last ones lie.
+     Both show the rows that fit. */
+  .home {
+    display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "head orb" "note note" "ask ask" "desk desk" "recent recent";
+  }
+  .desk { display: grid; gap: 1.5rem; padding: 1.1rem 1.15rem; border-radius: 26px; }
+  .desk > section { min-width: 0; }
+  .desk > section + section { padding-top: 1.25rem; border-top: 1px solid rgb(15 23 42 / 0.07); }
+  /* On a phone the panel is no box at all: its bubble sits by the greeting and its list closes the page. */
+  .side { display: contents; }
+  .side > label { grid-area: orb; place-self: center; }
+  .side > section { grid-area: recent; min-width: 0; padding-inline: 0.25rem; }
+  @media (width >= 64rem) {
+    .home {
+      height: calc(100dvh - 4rem); min-height: 31rem;
+      grid-template-columns: minmax(0, 1fr) clamp(17rem, 30%, 26rem); grid-template-rows: auto auto minmax(0, 1fr) auto;
+      grid-template-areas: "head side" "ask side" "desk side" "note note";
+    }
+    .desk { display: flex; gap: 0; min-height: 0; padding: 1.15rem 0.4rem 0.6rem; }
+    .desk > section { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; padding-inline: 1.1rem; }
+    .desk > section + section { padding-top: 0; border-top: 0; border-left: 1px solid rgb(15 23 42 / 0.07); }
+    .side { grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: 1.75rem 1.25rem 0.6rem; border-radius: 26px; }
+    .side > label { place-self: center; padding-bottom: 1.5rem; }
+    .side > section { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; padding-inline: 0; }
+    /* Whole rows only. The list is a column that wraps: a row that does not fit under the others starts a second
+       column, which lies outside the list and is cut off. `useWholeRows` keeps the keyboard out of those rows. */
+    .rows {
+      display: flex; flex: 1 1 0; flex-flow: column wrap; align-content: flex-start; column-gap: 2rem;
+      min-height: 0; margin-inline: -0.5rem; padding-inline: 0.5rem; overflow: clip;
+    }
+    .rows > * { flex: none; width: 100%; }
+    .rows > [inert] { visibility: hidden; }
+  }
+  @media (width >= 64rem) and (height < 44rem) {
+    .home { row-gap: 0.9rem; }
+    .side { padding-top: 1.1rem; }
+    .side > label { padding-bottom: 0.75rem; }
+  }
+  /* A new account's first minutes (first.tsx). Before the first file the heading is the page: on a computer it stands
+     in the middle of the height and the sheet of examples lies under it, no taller than what it says; on a phone the
+     bubble stands above the words. Then the first paper's card takes the question's place, and the sheet waits: while
+     the file is read, for a window tall enough for both; once it is read, for the usual Home. */
+  @media (width < 64rem) {
+    .home[data-first] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "orb" "head" "note" "ask" "desk" "recent"; }
+    /* A phone has no room for the bubble beside what the first paper says, so Home leaves it out there: the card has
+       the button to add more. */
+    .home[data-first]:not([data-first="invite"]) { grid-template-areas: "head" "note" "ask" "desk" "recent"; }
+  }
+  @media (width >= 64rem) {
+    .home[data-first="invite"] { grid-template-rows: minmax(0, 1fr) auto auto auto; }
+    .home[data-first="read"] > .desk { display: none; }
+  }
+  @media (width >= 64rem) and (height < 56rem) {
+    .home[data-first="reading"] > .desk { display: none; }
+  }
+
+  /* The landing's paper. Its text is sized by the sheet's own width (cqw), so one drawing serves every size. */
+  .sheet {
+    container-type: inline-size; aspect-ratio: 1 / 1.414; overflow: hidden; border-radius: 3px; background: #fff; color: #1f2937;
+    box-shadow: 0 0 0 1px rgb(15 23 42 / 0.05), 0 2px 5px -2px rgb(0 40 100 / 0.25), 0 24px 44px -24px rgb(0 40 100 / 0.55);
+  }
+  .sheet > div { height: 100%; padding: 8cqw; font: 2.9cqw/1.45 Helvetica, Arial, sans-serif; }
+  /* The landing's security section: a paper as a stolen disk holds it. Dots where the browser has them, a blur where
+     it does not. */
+  .masked { -webkit-text-security: disc; }
+  @supports not (-webkit-text-security: disc) { .masked { filter: blur(1.4cqw); } }
+  /* The reader: the bubble at the size of a fingertip, where a second WebGL orb would be wasted. */
+  .orb-mini {
+    border-radius: 999px; background: radial-gradient(circle at 50% 20%, #fff 0 14%, #cfe5ff 42%, #60a5fa 84%);
+    box-shadow: 0 10px 18px -8px rgb(96 165 250 / 0.9), inset 0 0 0 1px rgb(255 255 255 / 0.65);
+  }
+  /* The demo's receipt: till paper, torn off at the foot. The shadow is the whole shape's, teeth included. */
+  .receipt { position: relative; background: #fdfdfb; filter: drop-shadow(0 10px 12px rgb(0 30 80 / 0.2)); }
+  .receipt::after {
+    content: ""; position: absolute; inset: 100% 0 auto; height: 7px;
+    background: conic-gradient(from 135deg at 50% 0, #fdfdfb 90deg, transparent 0) 50% 0 / 14px 7px repeat-x;
+  }
+  /* Chat's ask box, at the foot of the window: what scrolls under it fades out just above it, into the sky the phone's
+     bar sits on, so no line is read through its glass. Below the box the sky reaches the foot of the window; on a
+     phone it also reaches both sides, as the bar's does, so it has no edges to see. */
+  .ask-fade::before {
+    content: ""; position: absolute; z-index: -1; inset: -2.5rem -1rem -5rem; pointer-events: none;
+    background: linear-gradient(to top, #deeeff calc(100% - 2.5rem), rgb(222 238 255 / 0));
+  }
+  @media (width >= 40rem) { .ask-fade::before { inset-inline: 0; bottom: -1.25rem; } }
+}
+
+/* Where a list is not cut to the height it is given (a phone, a tablet), it stops at four rows. Outside the layers, so
+   that a row's own `grid` cannot bring it back. */
+@media (width < 64rem) { .rows > :nth-child(n + 5) { display: none; } }
+
+/* The drop screen's rings, the tray's water line, the bar of a file being read. */
+@keyframes ripple { from { transform: scale(1); opacity: 0.8; } to { transform: scale(2.3); opacity: 0; } }
+@keyframes wave { to { transform: translateX(-50%); } }
+/* Before an account's first file: a ring leaves the bubble that waits for it. */
+@keyframes call { from { transform: scale(1); opacity: 0.75; } to { transform: scale(1.7); opacity: 0; } }
+@keyframes sheen { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+
+/* The landing's first seconds: things arrive, loose papers bob, the headline's letters draw tight. */
+@keyframes land { from { opacity: 0; scale: 0.9; } }
+@keyframes bob { 50% { translate: 0 -10px; rotate: 1.2deg; } }
+@keyframes hop { 40% { translate: 0 -0.16em; } }
+/* The demo: the ring closing on the line an answer cites. */
+@keyframes ring { from { opacity: 0; scale: 1.25; } }
+/* The demo's throw: the reader's beam going down the bubble. */
+@keyframes scan { from { translate: 0 -100%; } to { translate: 0 100%; } }
+/* The receipt fed out of the bubble (in steps, a line at a time), and the stamp that lands on it. */
+@keyframes print { from { translate: 0 -100%; } }
+@keyframes thump { from { opacity: 0; scale: 2.4; } }
+@keyframes tighten { from { opacity: 0; translate: calc(var(--d) * 0.11em) 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .arrive { animation: land 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) var(--wait, 0s) both; }
+  .adrift {
+    animation: land 0.65s cubic-bezier(0.2, 0.7, 0.2, 1) var(--wait, 0s) both,
+      bob var(--bob, 8s) ease-in-out calc(var(--wait, 0s) - 5s) infinite;
+  }
+  .tighten > span > span > span { display: inline-block; animation: tighten 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--wait, 0s) both; }
+}
+
+/* Going from one page to another (React's <ViewTransition>): a page fades out and the next fades in, the sign-in card
+   rises in and sinks away, and the bubble travels from its place on one page to its place on the next. */
+@keyframes page-in { from { opacity: 0; translate: 0 16px; } }
+@keyframes page-out { to { opacity: 0; } }
+@keyframes door-in { from { opacity: 0; translate: 0 28px; scale: 0.96; } }
+@keyframes door-out { to { opacity: 0; translate: 0 14px; scale: 0.98; } }
+::view-transition-new(.page-in) { animation: page-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) 0.1s both; }
+::view-transition-old(.page-out) { animation: page-out 0.25s ease-in both; }
+::view-transition-new(.door-in) { animation: door-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) 0.08s both; }
+::view-transition-old(.door-out) { animation: door-out 0.22s ease-in both; }
+::view-transition-group(.bubble) { animation-duration: 0.6s; animation-timing-function: cubic-bezier(0.3, 1.2, 0.4, 1); }
+
+/* Inside the app. The screen you leave fades away, then the next one comes, its parts arriving one after another:
+   `--i` is a part's place in that order. A screen's own parts take their turn without being told, while the screen
+   is arriving (`Screen` in App.tsx); Home says its own order. The move ends where the part simply stands, and leaves
+   nothing set on it afterwards. */
+@property --i { syntax: "<number>"; inherits: false; initial-value: 0; }
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+@keyframes show { from { opacity: 0; } }
+@keyframes halo { from { outline-offset: 30px; outline-color: transparent; } }
+@keyframes pour { from { width: 0; } }
+/* Wiped in, not faded: Home's sheet is laid down from its top edge, and the year of months opens from under the
+   button that asked for it. Both end wider than the box, so its shadow is whole, then let go of the clip. */
+@keyframes lay { from { clip-path: inset(0 0 100% 0 round 26px); } to { clip-path: inset(-4rem round 26px); } }
+@keyframes wipe { from { clip-path: inset(0 0 100% 55% round 1.5rem); } to { clip-path: inset(-4rem round 1.5rem); } }
+/* Done, and felt: a ring leaves the thing that was just saved, paid or applied. */
+@keyframes confirm {
+  from { box-shadow: 0 0 0 0 rgb(96 165 250 / 0.6); scale: 0.9; }
+  45% { scale: 1.06; }
+  to { box-shadow: 0 0 0 0.9rem rgb(96 165 250 / 0); scale: 1; }
+}
+.confirm { animation: confirm 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
+/* What stands in for a screen on its way shows only if the wait lasts: a quick answer never flashes it. */
+.late { animation: show 0.3s ease-out 0.3s backwards; }
+/* Done twenty times a day, so quick and without a wait: the screen you leave is gone in 80ms, the next one is in from
+   the first frame and whole within 150ms. Less motion: none (the end of this file). */
+::view-transition-old(.screen-out) { animation: page-out 0.08s ease-in both; }
+::view-transition-new(.screen-in) { animation: show 0.15s ease-out both; }
+@media (prefers-reduced-motion: no-preference) {
+  /* The last part is on its way within a third of a second of the press, and standing well under a second. */
+  .rise { animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 40ms) backwards; }
+  .lay { animation: lay 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 40ms) backwards; }
+  /* A part of the first minutes (first.tsx): it arrives as `.rise` does, and again each time what it says changes,
+     however long the screen has been open. */
+  .again { animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 40ms) backwards; }
+  .wipe { animation: wipe 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+  .halo { animation: halo 1s cubic-bezier(0.2, 0.7, 0.2, 1) 0.1s backwards; }
+  .pour { animation: pour 1.1s cubic-bezier(0.3, 0.9, 0.3, 1) 0.55s backwards; }
+  /* The more a screen is used, the less it performs: coming back to one already seen, only the quick fade between
+     screens plays (`Screen` in App.tsx decides which it is). */
+  .screen:not([data-arriving]) :is(.rise, .lay, .halo, .pour) { animation: none; }
+  @layer components {
+    :where(.screen[data-arriving] > :not(.home)) > * { animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 40ms) backwards; }
+    :where(.screen > :not(.home)) > :nth-child(2) { --i: 1; }
+    :where(.screen > :not(.home)) > :nth-child(3) { --i: 2; }
+    :where(.screen > :not(.home)) > :nth-child(4) { --i: 3; }
+    :where(.screen > :not(.home)) > :nth-child(n + 5) { --i: 4; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

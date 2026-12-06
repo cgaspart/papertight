@@ -1,0 +1,122 @@
+{# The Overview of admin_telemetry.html: the way in (visits, then workspaces step by step), this week against the last,
+   month by month, and beside them what needs the owner, the money and what guests did lately. #}
+{% set span = windows[period][0]|lower %}
+<div class="overview">
+  <div class="stack">
+    <section class="sheet funnel-sheet" aria-label="The way in">
+      <h2>At the door</h2>
+      <p class="soft">Public pages opened in the {{ span }} by people who are not signed in. Robots are counted apart.</p>
+      <div class="funnel">
+        <div class="step head"><span></span><span></span><span>Share</span><span>{{ windows[period][0] }}</span><span></span></div>
+        <div class="step">
+          <span class="name">Visits <small>{{ reach.robots }} more by robots</small></span>
+          <span class="tube"><i class="{{ '' if reach.visits else 'dry' }}" style="width: {{ 100 if reach.visits else 0 }}%"></i></span>
+          <span class="share"></span><span class="count">{{ reach.visits }}</span><span></span>
+        </div>
+        <div class="step">
+          <span class="name">Signed up <small>Left an address on the landing page (the waiting list, before sign-up opened).</small></span>
+          <span class="tube"><i class="{{ '' if reach.asked else 'dry' }}" style="--i: 1; width: {{ [reach.rate or 0, 100]|min }}%"></i></span>
+          <span class="share" data-of="of visits">{{ '%g'|format(reach.rate) ~ '%' if reach.rate is not none else '-' }}</span><span class="count">{{ reach.asked }}</span><span></span>
+        </div>
+      </div>
+
+      <h2>From an invite to a paying customer</h2>
+      <p class="soft">Every workspace you let in, since the start. Each glass is filled to its share of everyone you invited.</p>
+      <div class="funnel">
+        <div class="step head"><span></span><span></span><span>Share</span><span>Since the start</span><span>{{ windows[period][0] }}</span></div>
+        {% for step in funnel %}
+          <div class="step">
+            <span class="name">{{ step.name }} <small>{{ step.meaning }}</small></span>
+            <span class="tube"><i class="{{ '' if step.count else 'dry' }}" style="--i: {{ loop.index + 1 }}; width: {{ [step.share or 0, 100]|min }}%"></i></span>
+            <span class="share" data-of="of those invited">{{ '%g'|format(step.share) ~ '%' if step.share is not none and not loop.first else '' }}</span>
+            <span class="count">{{ step.count }}</span>
+            <span class="new{{ '' if step.new else ' none' }}">{{ '' if step.new is none else '+' ~ step.new if step.new else 'none new' }}</span>
+          </div>
+        {% endfor %}
+      </div>
+
+      <h2>Nudge emails</h2>
+      <p class="soft">Sent since the start. Replied: a document filed by answering it. Won: first question within 7 days.</p>
+      <div class="scroller">
+        <table>
+          <thead><tr><th>Email</th><th class="number">Sent</th><th class="number">Opened</th><th class="number">Clicked</th><th class="number">Replied</th><th class="number">Won</th></tr></thead>
+          <tbody>
+            {% for n in nudges %}
+              <tr><td><strong>{{ n.email }}</strong></td><td class="number">{{ n.sent }}</td><td class="number">{{ n.opened }}</td><td class="number">{{ n.clicked }}</td><td class="number">{{ n.replied }}</td><td class="number">{{ n.won }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-label="This week against last week">
+      <div class="section-title"><h2>The last 7 days against the 7 before</h2><span class="soft">Today included, whatever window is picked above.</span></div>
+      <dl class="sheet weeks">
+        {% for line in weeks %}
+          <div title="{{ line.meaning }}">
+            <dt>{{ line.name }}</dt>
+            <dd>{{ '-' if line.now is none else '%g'|format(line.now) ~ line.unit }}</dd>
+            <span class="sub">
+              {% if line.now is none %}Nothing to compare yet
+              {% elif line.unit %}of the {{ weeks[2].before }} active before
+              {% elif line.before is none %}no week before yet
+              {% elif line.now == line.before %}the same as the week before
+              {% else %}<b>{{ '%+g'|format((line.now - line.before)|round(1)) }}</b> against {{ '%g'|format(line.before) }}{% endif %}
+            </span>
+          </div>
+        {% endfor %}
+      </dl>
+    </section>
+
+    <section aria-label="Month by month">
+      <div class="section-title"><h2>Month by month</h2><span class="soft">Kept after telemetry's 30 days.</span></div>
+      {% if months %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th>Month</th><th class="number">Visits</th><th class="number">Sign-ups</th><th class="number">Active workspaces</th><th class="number">Documents brought</th><th class="number">Questions</th></tr></thead>
+            <tbody>
+              {% for m in months %}
+                <tr><td>{{ m.month }}</td><td class="number">{{ m.visits }}</td><td class="number">{{ m.access_requests }}</td><td class="number">{{ m.active }}</td><td class="number">{{ m.documents }}</td><td class="number">{{ m.questions }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty">Nothing counted yet. The first visit, upload or question starts the first month.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="sheet sky beside" aria-label="Now">
+    <section>
+      <h2>Needs you</h2>
+      {% if needs %}
+        <ul class="needs">{% for item in needs %}<li><a href="{{ url(tab=item.tab) }}"><span>{{ item.text }}</span></a></li>{% endfor %}</ul>
+      {% else %}
+        <p class="soft">Nothing needs you right now.</p>
+      {% endif %}
+    </section>
+    <section>
+      <h2>Money</h2>
+      <p class="mrr">€{{ '%.2f'|format(money.mrr) }} <small>a month</small></p>
+      <p>{% if money.paying %}From {{ money.paying }} paying {{ 'workspace' if money.paying == 1 else 'workspaces' }}: {% for plan, n in money.plans.items() %}{{ n }} {{ plan }}{{ ', ' if not loop.last }}{% endfor %}.{% else %}Nobody pays yet.{% endif %}</p>
+      <dl class="facts">
+        {% if money.comped %}<dt>Plans you gave, unpaid</dt><dd>{{ money.comped }}</dd>{% endif %}
+        <dt>Cost, {{ span }}</dt><dd>{{ '$' ~ '%.2f'|format(costs.total) if costs.any else '-' }}</dd>
+        <dt>AI models</dt><dd>${{ '%.2f'|format(costs.model) }}</dd>
+        <dt>Rented GPUs</dt><dd>${{ '%.2f'|format(costs.gpu_total) }}</dd>
+      </dl>
+      <p class="soft" style="margin-top:.6rem">From the price list, before Polar's fee and VAT. Polar holds what was charged.</p>
+    </section>
+    <section>
+      <h2>Lately</h2>
+      {% if feed %}
+        <ol class="lately">
+          {% for item in feed %}<li><span><strong>{{ item.who }}</strong> {{ item.text }}{% if item.times > 1 %}, {{ item.times }} times{% endif %}</span><time datetime="{{ item.time }}">{{ item.time[5:10] }} {{ item.time[11:16] }}</time></li>{% endfor %}
+        </ol>
+      {% else %}
+        <p class="soft">No guest has done anything in the {{ span }}.</p>
+      {% endif %}
+    </section>
+  </aside>
+</div>

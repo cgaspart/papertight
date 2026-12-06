@@ -1,0 +1,65 @@
+  // Shared by gpus.html and gpu.html, included inside each page's script.
+  const HISTORY = 120, DASH = "-", EIGHTHS = " ▁▂▃▄▅▆▇█";
+  const $ = id => document.getElementById(id);
+  // Width of one character, so graphs and bars fill their panel at any window size.
+  const probe = document.createElement("pre");
+  probe.className = "graph"; probe.style.cssText = "position:absolute;visibility:hidden";
+  probe.textContent = "0".repeat(100); document.body.append(probe);
+  const CH = probe.getBoundingClientRect().width / 100; probe.remove();
+  const cols = el => Math.max(8, Math.floor(el.clientWidth / CH));
+
+  function graph(el, values, max) {  // no max: scale to the peak on screen
+    const rows = +el.dataset.rows, w = cols(el), vs = values.slice(-w), lines = [];
+    max = max || Math.max(1024, ...vs.map(v => v || 0));
+    for (let r = rows - 1; r >= 0; r--) {
+      let line = " ".repeat(w - vs.length);
+      for (const v of vs) {
+        const eighths = v == null ? 0 : Math.round(Math.min(v / max, 1) * rows * 8) - r * 8;
+        line += EIGHTHS[Math.max(v > 0 && r === 0 ? 1 : 0, Math.min(8, eighths))];  // any activity shows
+      }
+      lines.push(line);
+    }
+    el.textContent = lines.join("\n");
+  }
+
+  function bar(el, frac) {
+    const n = cols(el), halves = frac == null ? 0 : Math.round(Math.min(Math.max(frac, 0), 1) * n * 2);
+    const full = Math.floor(halves / 2), half = halves % 2 ? "▌" : "";
+    el.firstChild.textContent = "█".repeat(full) + half;
+    el.firstChild.style.backgroundSize = n + "ch 100%";  // the gradient spans the whole bar, not just the filled part
+    el.lastChild.textContent = "░".repeat(n - full - (half ? 1 : 0));
+  }
+
+  const fixed = (v, d) => v == null ? DASH : v.toFixed(d);
+  function bytes(b) {
+    if (b == null) return DASH;
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let i = 0;
+    while (b >= 1024 && i < units.length - 1) { b /= 1024; i++; }
+    return b.toFixed(i ? 1 : 0) + " " + units[i];
+  }
+  const rate = b => b == null ? DASH : bytes(b) + "/s";
+  // Sound: browsers only allow audio after a click, so the button creates the AudioContext.
+  let audio = null;
+  window.chime = function () {
+    if (!audio) return;
+    [660, 990].forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.18;
+      o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.start(t); o.stop(t + 0.4);
+    });
+  };
+  $("sound").onclick = function () {
+    if (audio) { audio.close(); audio = null; } else { audio = new AudioContext(); window.chime(); }
+    this.textContent = audio ? "🔔 sound on" : "🔕 sound off";
+    this.setAttribute("aria-pressed", String(!!audio));
+  };
+
+  function since(t) {  // time since a rental started, as "h:mm:ss" and in hours
+    const s = Math.max(0, Date.now() / 1000 - t), pad = n => String(Math.floor(n)).padStart(2, "0");
+    return {text: Math.floor(s / 3600) + ":" + pad(s / 60 % 60) + ":" + pad(s % 60), hours: s / 3600};
+  }
+  const cores = n => String(+n.toFixed(1));  // Vast hands out CPU shares like 6.46736 cores

@@ -1,0 +1,86 @@
+{# The Email view of admin_telemetry.html: what the app sent through Resend, what did not leave, delivery and
+   engagement from Resend webhooks, and what people forwarded in. The log holds no address, only its hash, and keeps 30 days. #}
+{% set span = windows[period][0]|lower %}
+<dl class="sheet strip" aria-label="Email, {{ span }}">
+  <div><dt>Sent</dt><dd>{{ mail.sent }}</dd><span class="sub">Left through Resend</span></div>
+  <div><dt>Delivered</dt><dd>{{ mail.delivered }}</dd><span class="sub">{% if mail.bounced or mail.complained %}{{ mail.bounced }} bounced, {{ mail.complained }} spam{% else %}Confirmed by Resend webhook{% endif %}</span></div>
+  <div><dt>Opened</dt><dd>{% if mail.open_rate is not none %}{{ mail.open_rate }}%{% else %}-{% endif %}</dd><span class="sub">{{ mail.opened }} unique{% if mail.click_rate is not none %}, {{ mail.click_rate }}% clicked{% endif %}</span></div>
+  <div><dt>Did not leave</dt><dd>{{ mail.failed }}</dd><span class="sub">{% if mail.limited %}{{ mail.limited }} held back by cap{% else %}Resend refused or did not answer{% endif %}</span></div>
+  <div><dt>Forwarded in</dt><dd>{{ mail.received }}</dd><span class="sub">Emails filed through a mail-in address</span></div>
+</dl>
+
+{% if mail.weekly and mail.weekly.sent %}
+  <div class="section-title"><h2>Weekly email</h2><span class="soft">{{ windows[period][0] }}</span></div>
+  <dl class="sheet strip" aria-label="Weekly email, {{ span }}">
+    <div><dt>Sent</dt><dd>{{ mail.weekly.sent }}</dd><span class="sub">{{ mail.weekly.delivered }} delivered</span></div>
+    <div><dt>Open rate</dt><dd>{% if mail.weekly.open_rate is not none %}{{ mail.weekly.open_rate }}%{% else %}-{% endif %}</dd><span class="sub">{{ mail.weekly.opened }} opened</span></div>
+    <div><dt>Click rate</dt><dd>{% if mail.weekly.click_rate is not none %}{{ mail.weekly.click_rate }}%{% else %}-{% endif %}</dd><span class="sub">{{ mail.weekly.clicked }} clicked</span></div>
+    <div><dt>Replied</dt><dd>{% if mail.weekly.reply_rate is not none %}{{ mail.weekly.reply_rate }}%{% else %}-{% endif %}</dd><span class="sub">{{ mail.weekly.replied }} with files or changes</span></div>
+    <div><dt>Bounced / spam</dt><dd>{{ mail.weekly.bounced + mail.weekly.complained }}</dd><span class="sub">{{ mail.weekly.bounced }} bounced, {{ mail.weekly.complained }} spam</span></div>
+  </dl>
+{% endif %}
+
+<div class="section-title"><h2>By kind</h2><span class="soft">{{ windows[period][0] }}</span></div>
+{% if mail.kinds %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Email</th><th class="number">Sent</th><th class="number">Delivered</th><th class="number">Opened</th><th class="number">Clicked</th><th class="number">Bounced</th><th class="number">Did not leave</th><th>Last one (UTC)</th></tr></thead>
+      <tbody>
+        {% for k in mail.kinds %}
+          <tr><td><strong>{{ k.label }}</strong></td><td class="number">{{ k.sent }}</td>
+            <td class="number">{{ k.delivered }}</td>
+            <td class="number">{% if k.open_rate is not none %}{{ k.opened }} <span class="soft">({{ k.open_rate }}%)</span>{% else %}-{% endif %}</td>
+            <td class="number">{% if k.click_rate is not none %}{{ k.clicked }} <span class="soft">({{ k.click_rate }}%)</span>{% else %}-{% endif %}</td>
+            <td class="number">{% if k.bounced or k.complained %}<span class="pill error">{{ k.bounced + k.complained }}</span>{% else %}0{% endif %}</td>
+            <td class="number">{% if k.failed %}<span class="pill error">{{ k.failed }}</span>{% else %}0{% endif %}</td>
+            <td><time>{{ k.last.strftime('%Y-%m-%d %H:%M') }}</time></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="empty">No email was sent in the {{ span }}. Invites, password resets, weekly emails and account-deleted notices show here.</p>
+{% endif %}
+
+{% if mail.failures %}
+  <div class="section-title"><h2>Emails that did not leave</h2><span class="soft">Send the link yourself from the People view</span></div>
+  <div class="scroller">
+    <table>
+      <thead><tr><th>When (UTC)</th><th>Email</th><th>What Resend said</th></tr></thead>
+      <tbody>
+        {% for f in mail.failures %}
+          <tr><td><time>{{ f.sent_at.strftime('%Y-%m-%d %H:%M') }}</time></td><td>{{ mail_kinds.get(f.kind, f.kind) }}</td><td class="activity-cell"><span class="mono">{{ f.error|truncate(220, true) }}</span></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
+<div class="section-title"><h2>Mail events</h2><span class="soft">{{ total }} in the {{ span }}</span></div>
+{% if not events %}
+  <p class="empty">Nothing sent or received in the {{ span }}.</p>
+{% else %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Time (UTC)</th><th>Event</th><th>Who</th><th></th></tr></thead>
+      <tbody>
+        {% for event in events %}
+          <tr>
+            <td>{{ timestamp(event) }}</td>
+            <td class="activity-cell"><strong>{{ {'mail.sent': 'Sent', 'mail.failed': 'Did not leave', 'mail.limited': 'Held back', 'mail.received': 'Forwarded in', 'mail.webhook': 'Resend webhook', 'mail.webhook_rejected': 'Resend webhook rejected', 'weekly.sent': 'Weekly sent', 'weekly.limited': 'Weekly held back', 'weekly.action': 'Weekly action', 'weekly.reply': 'Weekly reply', 'weekly.unsubscribed': 'Weekly unsubscribed'}.get(event.event, event.event) }}</strong> {{ status(event) }}
+              <div class="meta-row">
+                {% if event.kind %}<span>{{ mail_kinds.get(event.kind, event.kind) }}</span>{% endif %}
+                {% if event.event_type %}<span>{{ event.event_type }}</span>{% endif %}
+                {% if event.do %}<span>{{ event.do }}</span>{% endif %}
+                {% if event.bytes %}<span class="number">{{ (event.bytes / 1024)|round(1) }} KB</span>{% endif %}
+                {% if event.reason or event.message %}<span>{{ (event.reason or event.message)|truncate(160, true) }}</span>{% endif %}
+              </div>
+            </td>
+            <td>{{ actor(event) }}</td>
+            <td>{{ links(event) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}

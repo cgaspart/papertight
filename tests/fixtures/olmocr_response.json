@@ -1,0 +1,39 @@
+{
+ "id": "chatcmpl-a76629d48a149cf7",
+ "object": "chat.completion",
+ "created": 1795289115,
+ "model": "allenai/olmOCR-2-7B-1025-FP8",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "---\nprimary_language: fr\nis_rotation_valid: True\nrotation_correction: 0\nis_table: False\nis_diagram: False\n---\nFACTURE F-2026-0142\n\nACME SAS\n\nTotal TTC : 300,00 EUR",
+    "refusal": null,
+    "audio": null,
+    "function_call": null,
+    "reasoning": null
+   },
+   "logprobs": null,
+   "finish_reason": "stop",
+   "stop_reason": null,
+   "token_ids": null,
+   "routed_experts": null,
+   "weight_versions": null
+  }
+ ],
+ "service_tier": null,
+ "system_fingerprint": "vllm-0.34.0-74fa9776",
+ "usage": {
+  "prompt_tokens": 1648,
+  "total_tokens": 1708,
+  "completion_tokens": 60,
+  "completion_tokens_details": null
+ },
+ "prompt_logprobs": null,
+ "prompt_token_ids": null,
+ "prompt_text": null,
+ "kv_transfer_params": null,
+ "ec_transfer_params": null,
+ "metrics": null
+}

@@ -1,0 +1,157 @@
+{# The People view of admin_telemetry.html: invite, who waits for one, a fresh link, a plan, remove, and for each
+   person what they use and what they cost in the period. #}
+<section class="people" aria-label="People">
+  {% if notice and notice.link %}
+    <div class="notice ok" role="status">
+      <p><strong>Invite link for {{ notice.for }}.</strong> {% if notice.mailed == 'sent' %}Emailed to {{ notice.for }}. The link is below too.
+        {%- elif notice.mailed == 'limited' %}Not emailed: too many emails to this address in the last hour or today. Copy the link and send it yourself.
+        {%- elif notice.mailed == 'failed' %}Not emailed: Resend refused it or did not answer. Copy the link and send it yourself.
+        {%- else %}Not emailed: RESEND_API_KEY is not set. Copy the link and send it yourself.{% endif %}
+        It works once, for 14 days.</p>
+      <input type="text" readonly value="{{ notice.link }}" aria-label="Invite link for {{ notice.for }}">
+    </div>
+  {% elif notice and notice.error %}
+    <p class="notice error" role="alert">{{ notice.error }}</p>
+  {% elif notice and notice.done %}
+    <p class="notice ok" role="status">{{ notice.done }}</p>
+  {% endif %}
+
+  <div class="section-title">
+    <h2>Invite someone</h2>
+    <span class="soft">A guest gets a team of their own. An admin joins yours.</span>
+  </div>
+  <form class="filters" method="post" action="/admin/people/invite">
+    <input type="hidden" name="period" value="{{ period }}">
+    <div class="grow"><label for="person-name">Name</label><input id="person-name" name="name" type="text" required maxlength="120" autocomplete="off"></div>
+    <div class="grow"><label for="person-email">Email</label><input id="person-email" name="email" type="email" required maxlength="254" autocomplete="off"></div>
+    <div><label for="person-lang">Email language</label><select id="person-lang" name="lang"><option value="fr" selected>Français</option><option value="en">English</option></select></div>
+    <label class="check"><input type="checkbox" name="admin" value="true"> Admin</label>
+    <button type="submit">Create invite link</button>
+  </form>
+
+  {% if waiting %}
+    <div class="section-title">
+      <h2>Waiting for an invite</h2>
+      <span class="soft">{{ waiting|length }} from the landing page's form. They give their name when they open the link.</span>
+    </div>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Email</th><th>Language</th><th>Asked on</th><th></th></tr></thead>
+        <tbody>
+          {% for w in waiting %}
+            <tr data-waiting="{{ w.email }}">
+              <td>{{ w.email }}</td>
+              <td>{{ w.lang|upper }}</td>
+              <td><time>{{ w.created_at.strftime('%Y-%m-%d %H:%M') }}</time></td>
+              <td class="actions-cell">
+                <form class="inline" method="post" action="/admin/people/invite">
+                  <input type="hidden" name="email" value="{{ w.email }}"><input type="hidden" name="period" value="{{ period }}">
+                  <input type="hidden" name="ask_name" value="true"><input type="hidden" name="lang" value="{{ w.lang }}">
+                  <button type="submit" class="quiet" aria-label="Create invite link for {{ w.email }}">Create invite link</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+
+  <div class="section-title">
+    <h2>People and their cost ({{ windows[period][0]|lower }})</h2>
+    <span class="soft">
+      {% if billing_summary %}
+        {{ billing_summary.paying }} paying{% if billing_summary.paying %} ({{ billing_summary.essential }} Essential, {{ billing_summary.pro }} Pro){% endif %}{% if billing_summary.comped %}, {{ billing_summary.comped }} on a plan you gave{% endif %},
+      {% endif %}
+      ${{ '%.2f'|format(people|selectattr('total', 'defined')|sum(attribute='total')) }} in all
+    </span>
+  </div>
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Person</th><th>State</th><th>Plan</th><th>What they use</th><th class="number">Cost</th><th></th></tr></thead>
+      <tbody>
+        {% for p in people %}
+          <tr>
+            <td class="who-cell">
+              <strong>{{ p.name or p.team_name }}</strong>{% if p.is_admin %} <span class="pill live">admin</span>{% endif %}
+              <br><span class="soft">{{ p.email or 'nobody yet' }}</span>
+              <br><span class="soft">Team {{ p.team }}{% if p.team_name != p.name %}, {{ p.team_name }}{% endif %}</span>
+            </td>
+            {% set u = use.get(p.team) if use else none %}
+            {% set w = window_use.get(p.team, {}) if window_use else {} %}
+            <td><span class="pill {{ 'live' if p.state == 'active' else 'warning' if p.state == 'invite expired' else '' }}">{{ p.state }}</span>
+              {% if u and u.activated and p.total is defined %}<br><span class="pill">activated</span>{% endif %}
+              {% if u and u.invited_at and p.total is defined %}<br><span class="soft nowrap">since {{ u.invited_at.strftime('%Y-%m-%d') }}</span>{% endif %}</td>
+            <td>
+              {% if p.total is defined %}
+                <span class="pill {{ 'warning' if p.sub_status == 'past_due' else 'live' if p.plan in ('essential', 'pro') else '' }}">{{ p.plan }}</span>
+                {% if p.plan_source == 'override' %}
+                  <br><span class="soft">override{% if p.plan_override_until %} until {{ p.plan_override_until.strftime('%Y-%m-%d') }}{% endif %}</span>
+                {% elif p.plan_source == 'polar' %}
+                  <br><span class="soft">polar{% if p.sub_interval %}, by the {{ p.sub_interval }}{% endif %}{% if p.cancel_at_period_end %}, canceling{% elif p.sub_status == 'past_due' %}, past due{% endif %}</span>
+                {% endif %}
+              {% else %}
+                <span class="soft">-</span>
+              {% endif %}
+            </td>
+            <td class="use-cell">
+              {% if p.total is defined %}
+                <strong>{{ p.documents }}</strong> {{ 'document' if p.documents == 1 else 'documents' }}{% if u %}, <strong>{{ u.questions }}</strong> {{ 'question' if u.questions == 1 else 'questions' }}{% endif %}
+                {% if u %}<br><span class="soft">{% if u.active_days %}{{ u.active_days }} {{ 'day' if u.active_days == 1 else 'days' }} of use{% if u.citations %}, {{ u.citations }} {{ 'source' if u.citations == 1 else 'sources' }} opened{% endif %}{% else %}Not used yet{% endif %}</span>{% endif %}
+                {% if w and (w.questions or w.uploads or w.mails) %}<br><span class="soft">{{ windows[period][0] }}: {{ w.questions }} asked, {{ w.uploads + w.mails }} brought</span>{% endif %}
+                {% if p.last_sign_in %}<br><span class="soft">Signed in <time>{{ p.last_sign_in[5:16]|replace('T', ' ') }}</time></span>{% endif %}
+              {% else %}
+                <span class="soft">-</span>
+              {% endif %}
+            </td>
+            {% if p.total is defined %}
+              <td class="number"><strong>${{ '%.3f'|format(p.total) }}</strong>
+                <br><span class="soft">chat ${{ '%.3f'|format(p.chat) }}</span>
+                <br><span class="soft">reading ${{ '%.3f'|format(p.reading) }}</span>
+                <br><span class="soft">GPU ${{ '%.3f'|format(p.gpu) }}{% if p.gpu_pages %} ({{ p.gpu_pages }} p.){% endif %}</span></td>
+            {% else %}
+              <td class="soft">With the team's first person</td>
+            {% endif %}
+            <td class="actions-cell">
+              {% if p.email %}
+                <form class="inline" method="post" action="/admin/people/link">
+                  <input type="hidden" name="email" value="{{ p.email }}"><input type="hidden" name="period" value="{{ period }}">
+                  <select name="lang" aria-label="Email language for {{ p.email }}"><option value="fr" selected>Français</option><option value="en">English</option></select>
+                  <button type="submit" class="quiet">New link</button>
+                </form>
+              {% endif %}
+              {% if p.total is defined %}
+                <details>
+                  <summary>Plan</summary>
+                  <form class="inline" method="post" action="/admin/people/plan">
+                    <input type="hidden" name="team" value="{{ p.team }}"><input type="hidden" name="period" value="{{ period }}">
+                    <select name="plan" aria-label="Plan override for {{ p.team_name }}">
+                      <option value="auto" {{ 'selected' if not p.plan_override }}>Follow Polar</option>
+                      <option value="free" {{ 'selected' if p.plan_override == 'free' }}>Free</option>
+                      <option value="essential" {{ 'selected' if p.plan_override == 'essential' }}>Essential</option>
+                      <option value="pro" {{ 'selected' if p.plan_override == 'pro' }}>Pro</option>
+                    </select>
+                    <input type="date" name="until" value="{{ p.plan_override_until.strftime('%Y-%m-%d') if p.plan_override_until else '' }}" aria-label="Override end date for {{ p.team_name }}">
+                    <button type="submit" class="quiet">Save</button>
+                  </form>
+                </details>
+              {% endif %}
+              {% if p.total is defined and p.team != own_team %}
+                <details>
+                  <summary>Remove</summary>
+                  <form class="inline" method="post" action="/admin/people/remove">
+                    <input type="hidden" name="team" value="{{ p.team }}"><input type="hidden" name="period" value="{{ period }}">
+                    <input type="text" name="typed_name" required placeholder="Type {{ p.team_name }}" aria-label="Type the team's name, {{ p.team_name }}, to remove it">
+                    <button type="submit" class="danger">Remove team and its files</button>
+                  </form>
+                </details>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="soft">Costs come from telemetry, which keeps 30 days{% if not enabled %}, and capture is paused right now{% endif %}.
+    Chat and Reading are the AI model's bills; the rented GPU's bill is shared by pages read.</p>
+</section>

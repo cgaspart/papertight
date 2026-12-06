@@ -1,0 +1,30 @@
+# Development overlay for live code reloads and local Postgres access:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -T web
+
+services:
+  db:
+    ports: ["127.0.0.1:5433:5432"]
+
+  app:
+    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]
+    command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "2"]
+
+  worker:
+    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
+
+  extract:
+    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
+
+  embed-worker:
+    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
+
+  web:
+    image: node:22.23.2-slim
+    working_dir: /app/web
+    command: ["sh", "-c", "npm ci --no-audit --no-fund && npm run build"]
+    volumes: [".:/app", "web-node-modules:/app/web/node_modules"]
+    restart: "no"
+
+volumes:
+  web-node-modules: {}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      ;(function (page) {
+        page.classList.add('boot')
+        var fallBack = function () { page.classList.remove('boot') }
+        setTimeout(fallBack, 8000)
+        addEventListener('error', function (e) { if (e.target && e.target.tagName === 'SCRIPT') fallBack() }, true)
+      })(document.documentElement)
+    </script>
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>papertight</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content="Self-hosted document workspace for invoices, contracts, bank statements, emails, and scans with cited AI answers." />
+    <meta property="og:title" content="papertight" />
+    <meta property="og:description" content="Self-hosted document workspace for invoices, contracts, bank statements, emails, and scans with cited AI answers." />
+  </head>
+  <body>
+    <div id="boot" aria-hidden="true"><i class="orb-mini"></i></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

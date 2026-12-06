@@ -1,0 +1,23 @@
+fastapi
+uvicorn
+jinja2
+python-multipart
+psycopg[binary]
+httpx
+httpcore==1.0.9  # classeur/oauth.py subclasses its network backend and stream: check them before an upgrade
+openpyxl
+xlsxwriter==3.3.5
+xlrd==2.0.2
+docling
+pypdfium2
+pypdf
+pyyaml
+defusedxml
+fpdf2
+openai
+aiosmtpd>=1.4.6
+polar-sdk==1.3.3
+mcp==2.3.0
+duckdb==2.0.1
+dkimpy
+dnspython

@@ -1,0 +1,91 @@
+{# The Visits view of admin_telemetry.html: the public pages in the window. A visit is one page sent by the server
+   to someone who is not signed in; moving from page to page inside the site does not ask the server again. #}
+{% set span = windows[period][0]|lower %}
+{% macro ranked(title, rows, empty) -%}
+  <section class="sheet">
+    <h2>{{ title }}</h2>
+    {% if rows %}
+      <ol class="ranked">
+        {% for name, n in rows %}<li><span title="{{ name }}">{{ name }}</span><b>{{ n }}</b><i style="width: {{ (100 * n / rows[0][1])|round(1) }}%"></i></li>{% endfor %}
+      </ol>
+    {% else %}
+      <p class="soft">{{ empty }}</p>
+    {% endif %}
+  </section>
+{%- endmacro %}
+<dl class="sheet strip" aria-label="Visits, {{ span }}">
+  <div><dt>Visits</dt><dd>{{ reach.visits }}</dd><span class="sub">People who are not signed in</span></div>
+  <div><dt>Signed up</dt><dd>{{ reach.asked }}</dd><span class="sub">{{ '%g'|format(reach.rate) ~ '% of visits' if reach.rate is not none else 'No visit to compare with' }}</span></div>
+  <div><dt>Robots</dt><dd>{{ reach.robots }}</dd><span class="sub">Crawlers and link previews, by their name</span></div>
+  <div><dt>By people signed in</dt><dd>{{ reach.members }}</dd><span class="sub">Your guests reading the public pages</span></div>
+</dl>
+
+<figure class="activity">
+  <figcaption>
+    <h2>Visits by {{ 'hour' if hourly else 'day' }}</h2>
+    <span class="soft">UTC <span class="key">People</span><span class="key robots">Robots</span></span>
+  </figcaption>
+  {% if reach.visits or reach.robots %}
+    <div class="bars tall" role="img" aria-label="Visits, {{ span }}: {{ reach.visits }} by people, {{ reach.robots }} by robots.">
+      {% for label, people, robots in reach.series %}
+        <span title="{{ label }} UTC: {{ people }} by people, {{ robots }} by robots">
+          {% if robots %}<i class="robots" style="height: {{ (100 * robots / reach.peak)|round(1) }}%"></i>{% endif %}
+          {% if people %}<i style="height: {{ (100 * people / reach.peak)|round(1) }}%"></i>{% endif %}
+        </span>
+      {% endfor %}
+    </div>
+    <div class="ticks"><span>{{ reach.series[0][0] }}</span><span>{{ reach.series[(reach.series|length // 2)][0] }}</span><span>{{ reach.series[-1][0] }}</span></div>
+  {% else %}
+    <p class="soft">No public page was opened in the {{ span }}.{% if not enabled %} Telemetry capture is paused.{% endif %}</p>
+  {% endif %}
+</figure>
+
+<div class="quarters">
+  <section class="sheet">
+    <h2>Page they landed on</h2>
+    {% if reach.pages %}
+      <table>
+        <thead><tr><th>Page</th><th class="number">People</th><th class="number">Robots</th></tr></thead>
+        <tbody>{% for page, people, robots in reach.pages %}<tr><td class="mono">{{ page }}</td><td class="number">{{ people }}</td><td class="number soft">{{ robots }}</td></tr>{% endfor %}</tbody>
+      </table>
+    {% else %}
+      <p class="soft">No page yet.</p>
+    {% endif %}
+  </section>
+  {{ ranked('Sent by', reach.referrers, 'Nobody came from another site.') }}
+  {{ ranked('Campaign', reach.campaigns, 'No tracked link (utm_source) was followed.') }}
+  {{ ranked('Language', reach.langs, 'No visit yet.') }}
+</div>
+
+{% if reach.asked_known or reach.asked_full %}
+  <p class="panel soft">Besides the {{ reach.asked }} new {{ 'address' if reach.asked == 1 else 'addresses' }}:
+    {{ reach.asked_known }} sent an address already on the list{% if reach.asked_full %}, and {{ reach.asked_full }} were turned away because the list had just taken its hourly maximum{% endif %}.</p>
+{% endif %}
+
+<div class="section-title"><h2>Latest visits and requests</h2><span class="soft">{{ total }} in the {{ span }}</span></div>
+{% if not events %}
+  <p class="empty">Nothing yet. Visits are counted from the day this version went live.</p>
+{% else %}
+  <div class="scroller">
+    <table>
+      <thead><tr><th>Time (UTC)</th><th>What</th><th>Language</th><th>Sent by</th><th>Campaign</th><th></th></tr></thead>
+      <tbody>
+        {% for event in events %}
+          <tr>
+            <td>{{ timestamp(event) }}</td>
+            {% if event.event == 'access.requested' %}
+              <td><strong>Sign-up</strong> <span class="pill {{ 'live' if event.result == 'added' else 'warning' }}">{{ {'added': 'New account', 'known': 'Had an account', 'full': 'Turned away', 'unsent': 'No email could go'}.get(event.result, event.result) }}</span></td>
+              <td>{{ (event.lang or '')|upper }}</td><td></td><td></td>
+            {% else %}
+              <td><span class="mono">{{ event.page }}</span>{% if event.bot %} <span class="pill">Robot</span>{% endif %}{% if event.member %} <span class="pill">Signed in</span>{% endif %}</td>
+              <td>{{ (event.lang or '')|upper }}</td>
+              <td>{{ event.referrer or '' }}</td>
+              <td>{{ [event.utm_source, event.utm_medium, event.utm_campaign, event.utm_content, event.utm_term]|select|join(' · ') }}</td>
+            {% endif %}
+            <td>{{ links(event) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}

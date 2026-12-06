@@ -1,0 +1,192 @@
+[
+  {
+    "id": 1,
+    "tag": "contract-term",
+    "question": "In the Sonesta Hotel Management Agreement, what are the initial term, the renewal options, and the advance written notice period required to exercise a renewal?",
+    "expected": "Initial term of 15 years (commencing on the Commencement Date and expiring on the day immediately preceding the 15th anniversary of the Commencement Date). Renewable at Operator's election for two (2) successive Extended Terms of 10 years each. Operator must give written notice to Owner at least 12 months prior to the expiration of the then-current Term.",
+    "source": {
+      "file": "sonesta_2025_hma.htm",
+      "location": "Article 3, Section 3.1(a)-(b) (~20% into document)"
+    }
+  },
+  {
+    "id": 2,
+    "tag": "contract-fees",
+    "question": "In the Sonesta Hotel Management Agreement, what are the Base Fee, Annual Incentive Fee, and Brand Promotion Fee percentages?",
+    "expected": "Base Fee: 3.0% of Gross Revenues for Full Service (5.0% for Extended Stay or Select Service). Annual Incentive Fee: 20% of the amount by which EBITDA exceeds the Incentive Threshold (commencing Calendar Year beginning January 1, 2026). Brand Promotion Fee: 3.5% of Room Revenues.",
+    "source": {
+      "file": "sonesta_2025_hma.htm",
+      "location": "Article 10, Sections 10.1, 10.2(a)-(b), and 10.3 (~45-46% into document)"
+    }
+  },
+  {
+    "id": 3,
+    "tag": "contract-termination",
+    "question": "Under Section 16.2 of the Sonesta Hotel Management Agreement, what two performance tests must be failed, and for how many consecutive years, for Owner to terminate for failure to meet performance standards?",
+    "expected": "For two (2) consecutive Calendar Years that are Performance Test Measurement Years (both occurring after the 2nd Full Calendar Year after the Commencement Date, i.e., commencing with the 3rd and 4th Full Calendar Years): (1) EBITDA is less than the Minimum Expected Return (EBITDA Performance Test), AND (2) the RevPAR Penetration Index is less than 85% (RevPAR Performance Test).",
+    "source": {
+      "file": "sonesta_2025_hma.htm",
+      "location": "Article 16, Section 16.2(a) (~60% into document)"
+    }
+  },
+  {
+    "id": 4,
+    "tag": "contract-fees",
+    "question": "In the Courtyard by Marriott Relicensing Franchise Agreement for the Harrisonburg, Virginia hotel, what are the continuing royalty fee, the marketing fund contribution (and its cap), and the Competitor Liquidated Damages percentage?",
+    "expected": "Continuing royalty fee: 5.5% of gross room revenues (Section III.C). Marketing fund contribution: 2% of gross room revenues, which Franchisor may increase up to a cap of 3% of gross room revenues in any fiscal year (Section III.D). Competitor Liquidated Damages: 150% of the Liquidated Damages that would otherwise be payable (Section XVIII.E.2.b).",
+    "source": {
+      "file": "marriott_courtyard_franchise.htm",
+      "location": "Sections III.C-D (~5%) and XVIII.E.2.b (~41%)"
+    }
+  },
+  {
+    "id": 5,
+    "tag": "contract-tail",
+    "question": "In the Houston, Texas Hotel Lease Agreement between Apple Seven Hospitality Texas, L.P. and Apple Seven Services, L.P., what are the initial annual Base Rent, the 2015 Suite Revenue Breakpoint, the Percentage Rent rates below and above the breakpoint, and the minimum prior notice period for Lessor's optional termination upon a sale of the hotel?",
+    "expected": "Initial annual Base Rent: $1,033,403.00 (Schedule 3.1(a)). 2015 Suite Revenue Breakpoint: $1,587,653 (Schedule 3.1(b)). Percentage Rent (Annual Revenues Computation, less Base Rent paid): 17% of Suite Revenues up to the breakpoint and 55% of Suite Revenues in excess of the breakpoint (Section 3.1(b)). Lessor's optional termination upon a bona fide sale: not less than 30 days' prior Notice to Lessee (Section 2.2).",
+    "source": {
+      "file": "hilton_garden_inn_lease.htm",
+      "location": "Section 2.2 (~22%), Section 3.1(b) (~27%), Schedules 3.1(a) and 3.1(b) (~99%)"
+    }
+  },
+  {
+    "id": 6,
+    "tag": "cell-lookup-merged",
+    "question": "In the Grand Harbor Hotel 2025 P&L workbook, what were October 2025 NOI (EBITDA Less Replacement Reserve) and full-year 2025 Actual vs Budget NOI?",
+    "expected": "October 2025 NOI: $889,419.52. Full-year 2025 YTD Actual NOI: $8,422,689.18. Full-year 2025 YTD Budget NOI: $7,626,100.00 (Variance: +$796,589.18).",
+    "source": {
+      "file": "grand_harbor_2025_pnl_budget.xlsx",
+      "location": "Sheet Summary_PnL, cells K31, N31, O31, P31"
+    }
+  },
+  {
+    "id": 7,
+    "tag": "cell-lookup-multitable",
+    "question": "In Grand Harbor Hotel's 2025 Departmental Schedules, what were Harbor Grill Restaurant's covers, average check, beverage revenue, and outlet profit?",
+    "expected": "Covers: 68,400; Average Check: $48.50; Beverage Revenue: $777,200.00; Outlet Profit: $1,128,916.00.",
+    "source": {
+      "file": "grand_harbor_2025_pnl_budget.xlsx",
+      "location": "Sheet Dept_Schedules (Table 2), row 17, cells B17, C17, E17, H17"
+    }
+  },
+  {
+    "id": 8,
+    "tag": "cell-lookup-repeated-headers",
+    "question": "In the Meridian Hospitality 2025 Portfolio Summary, what were Desert Palms Hotel's 2025 Actual NOI vs Budget NOI, its actual DSCR vs minimum covenant DSCR, and its covenant status?",
+    "expected": "2025 Actual NOI: $2,210,000; 2025 Budget NOI: $3,150,000 (Variance: -$940,000 or -29.84%). Actual DSCR: 0.86 vs Minimum Covenant DSCR: 1.20. Covenant Status: BREACH - Cash Trap Triggered (Lender: PNC Real Estate).",
+    "source": {
+      "file": "meridian_portfolio_2025_rollup.xlsx",
+      "location": "Sheet Portfolio_Summary, Table 1 row 9 (F9, J9, L9, M9) and Table 2 row 20 (B20, G20, H20, I20)"
+    }
+  },
+  {
+    "id": 9,
+    "tag": "deep-row-lookup",
+    "question": "In Grand Harbor Hotel's 2025 GL Detail, what was the single largest emergency repair posting (posting ID, date, vendor, amount, and account/description)?",
+    "expected": "Posting GL-11846 on 2025-10-24 (Invoice INV-2025-11846), Vendor: Trane Commercial Services, Amount: $47,850.00, Account: Emergency Chiller Compressor Replacement (Notes: Emergency chiller #2 compressor failure. Owner approved CapEx waiver).",
+    "source": {
+      "file": "grand_harbor_2025_pnl_budget.xlsx",
+      "location": "Sheet GL_Detail_2025, row 1847 (cells A1847:K1847)"
+    }
+  },
+  {
+    "id": 10,
+    "tag": "total-rows-large",
+    "question": "In Grand Harbor Hotel's 2025 GL Detail, how many postings and what total USD amount were billed by Otis Elevator Company in 2025?",
+    "expected": "151 postings totaling $307,689.97.",
+    "source": {
+      "file": "grand_harbor_2025_pnl_budget.xlsx",
+      "location": "Sheet GL_Detail_2025, rows 2-2401 filtered by Vendor = Otis Elevator Company, sum of column I (Amount_USD)"
+    }
+  },
+  {
+    "id": 11,
+    "tag": "total-rows-staffing",
+    "question": "In Bayside Resort & Spa's 2026 Staffing FTE schedule, how many union employee slots are budgeted and what is their combined Total Labor cost in USD?",
+    "expected": "29 union slots (Union - IUOE Local 487), combined Total Labor cost of $2,366,702.37.",
+    "source": {
+      "file": "bayside_resort_2026_budget.xlsx",
+      "location": "Sheet Staffing_FTE_2026, rows 2-351 filtered by Union_Status starting with Union, sum of column I (Total_Labor_USD)"
+    }
+  },
+  {
+    "id": 12,
+    "tag": "total-across-sheets",
+    "question": "Using the six individual property monthly sheets in the Meridian Hospitality 2025 Portfolio Rollup workbook, what was the combined Q1 2025 (January + February + March) Net Operating Income (NOI) across all six hotels?",
+    "expected": "$8,716,187.83 (Grand Harbor $1,684,537.83 + Bayside Resort $2,214,900.00 + Alpine Lodge $1,963,900.00 + Midtown Suites $906,750.00 + Desert Palms $817,700.00 + Lakeside Conference $1,128,400.00).",
+    "source": {
+      "file": "meridian_portfolio_2025_rollup.xlsx",
+      "location": "Sheets Grand_Harbor, Bayside_Resort, Alpine_Lodge, Midtown_Suites, Desert_Palms, Lakeside_Conf, cells B11:D11 on each sheet"
+    }
+  },
+  {
+    "id": 13,
+    "tag": "totals-row-capex",
+    "question": "In the Meridian Hospitality 2025-2026 CapEx Pipeline sheet, what are the total Approved Budget, total Spent To Date, and total Forecast Total across all 180 projects, and what are the details of the Desert Palms Hotel Roof & Facade project funded by Owner Capital Call?",
+    "expected": "Total Approved Budget: $47,405,070.81; Total Spent To Date: $17,182,785.70; Total Forecast Total: $49,396,517.52 (row 182). The Desert Palms project is CAP-2025142 (Main Tower Roof Waterproofing & Stucco Remediation, In Progress, Approved $625,000, Spent $412,500, Forecast $740,000, Target Completion 2026-05-31, Owner Capital Call).",
+    "source": {
+      "file": "meridian_portfolio_2025_rollup.xlsx",
+      "location": "Sheet CapEx_Pipeline_2025_2026, row 143 (A143:J143) and row 182 (F182:H182)"
+    }
+  },
+  {
+    "id": 14,
+    "tag": "report-lookup",
+    "question": "According to Hilton Worldwide's 2025 Form 10-K, how many total properties and total rooms were in Hilton's total system as of December 31, 2025, and what were Hilton's 2025 system-wide comparable Occupancy, ADR, and RevPAR?",
+    "expected": "Total system as of December 31, 2025: 9,158 properties and 1,351,351 rooms (9,044 hotels with 1,330,947 rooms plus 114 Hilton Grand Vacations properties with 20,404 rooms). 2025 system-wide comparable metrics: Occupancy 71.5%, ADR $159.89, RevPAR $114.39.",
+    "source": {
+      "file": "hilton_2025_annual_report_10k.pdf",
+      "location": "PDF p. 9 (Our Business system table) and PDF p. 46 / report p. 44 (Results of Operations table)"
+    }
+  },
+  {
+    "id": 15,
+    "tag": "cross-doc-reports",
+    "question": "Compare Hilton Worldwide and Wyndham Hotels & Resorts on 2025 Net Income, Adjusted EBITDA, global RevPAR, and total system rooms.",
+    "expected": "Hilton Worldwide: Net income $1,461 million ($1,457 million attributable to Hilton stockholders), Adjusted EBITDA $3,725 million, system-wide RevPAR $114.39, total system rooms 1,351,351 (1,330,947 hotel rooms). Wyndham Hotels & Resorts: Net income $193 million, Adjusted EBITDA $718 million, global RevPAR $44.12, total rooms 868,900.",
+    "source": {
+      "file": "hilton_2025_annual_report_10k.pdf",
+      "location": "Hilton PDF pp. 9, 46, 47, 62; Wyndham PDF pp. 29, 30, 31, 50"
+    }
+  },
+  {
+    "id": 16,
+    "tag": "cross-doc-sheets",
+    "question": "Comparing the Meridian Portfolio 2025 Rollup and the Bayside Resort & Spa 2026 Budget, how do Bayside Resort & Spa's Total Operating Revenue, NOI, and FF&E Reserve percentage change from 2025 Actual to 2026 Budget?",
+    "expected": "Total Operating Revenue increases from $28,640,000 (2025 Actual) to $30,250,000 (2026 Budget, +$1,610,000). NOI increases from $6,420,000 to $7,953,250 (+$1,533,250). FF&E Reserve percentage steps up from 4.0% ($1,145,600) in 2025 to 4.5% ($1,361,250) in 2026.",
+    "source": {
+      "file": "bayside_resort_2026_budget.xlsx",
+      "location": "meridian_portfolio_2025_rollup.xlsx (Portfolio_Summary r6, Bayside_Resort) and bayside_resort_2026_budget.xlsx (Key_Assumptions r10, Monthly_Budget_2026 r7-r10)"
+    }
+  },
+  {
+    "id": 17,
+    "tag": "cross-doc-contracts",
+    "question": "Compare the governing law, renewal options, and renewal notice window of the Sonesta Hotel Management Agreement versus the Courtyard by Marriott Relicensing Franchise Agreement.",
+    "expected": "Sonesta HMA: governed by the laws of the Commonwealth of Massachusetts (Section 22.2(a)); renewable at Operator's election for two (2) successive 10-year Extended Terms; written notice required at least 12 months prior to expiration (Section 3.1(b)). Courtyard by Marriott Franchise Agreement: governed by the laws of the State of Maryland (Section XXVII.A); renewable at Franchisee's option for one (1) 10-year period; renewal application required not less than 24 months nor more than 36 months prior to the end of the initial term (Section II.B.3).",
+    "source": {
+      "file": "sonesta_2025_hma.htm",
+      "location": "sonesta_2025_hma.htm (Sections 3.1(b), 22.2(a)) and marriott_courtyard_franchise.htm (Sections II.B, XXVII.A)"
+    }
+  },
+  {
+    "id": 18,
+    "tag": "not-in-docs",
+    "question": "What was Wyndham Hotels & Resorts' 2025 global Average Daily Rate (ADR)?",
+    "expected": "The documents do not report a numeric 2025 ADR for Wyndham Hotels & Resorts (Wyndham's 2025 Annual Report gives global RevPAR of $44.12 and U.S. RevPAR of $48.44 and notes lower U.S. ADR qualitatively, without stating ADR figures).",
+    "source": {
+      "file": "wyndham_2025_annual_report.pdf",
+      "location": "PDF pp. 29-32 (absent)"
+    }
+  },
+  {
+    "id": 19,
+    "tag": "not-in-docs",
+    "question": "What is the annual PMS software contract fee for Alpine Lodge Resort?",
+    "expected": "The documents do not state an annual PMS software contract fee for Alpine Lodge Resort (only Bayside Resort & Spa lists an Oracle Hospitality PMS fee of $96,500/year in Service_Contracts, and Grand Harbor Hotel has Oracle Hospitality OPERA GL postings).",
+    "source": {
+      "file": "meridian_portfolio_2025_rollup.xlsx",
+      "location": "meridian_portfolio_2025_rollup.xlsx / bayside_resort_2026_budget.xlsx (absent for Alpine Lodge Resort)"
+    }
+  }
+]

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}GPUs · papertight{% endblock %}
+{% block head %}
+{% if not boxes %}<meta http-equiv="refresh" content="10">{% endif %}{# no stream to tell us about a new rental #}
+<style>
+{% include "_gpu_style.html" %}
+  #ready { margin-left: auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 34rem), 1fr)); gap: .9rem; }
+  a.card { display: block; min-width: 0; color: inherit; text-decoration: none; border-radius: 8px; }
+  a.card:focus-visible { outline: 2px solid var(--net); outline-offset: 3px; }
+  .card fieldset { border-color: var(--frame); }
+  .card:hover fieldset { border-color: var(--dim); }
+  .card legend strong { color: #fff; font-weight: 600; }
+  .card .state { color: var(--dim); }
+  /* The card's border says how the box is doing, so nine of them read at a glance. */
+  .card[data-state=ready] fieldset { border-color: var(--low); }
+  .card[data-state=ready] .state { color: var(--low); }
+  .card[data-state=loading] fieldset { border-color: var(--mid); }
+  .card[data-state=loading] .state { color: var(--mid); }
+  .card[data-state=down] .state { color: var(--high); }
+  .card[data-state=down] .live, .card[data-state=waiting] .live { opacity: .35; }
+  .card .state { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .head { flex-wrap: wrap; gap: 0 2ch; }  /* long benchmark names wrap the time and cost on a phone */
+  .util-row { align-items: flex-end; }
+  .util-row .graph { flex: 1 1 0; min-width: 0; margin: .2rem 0; }
+  .util-row .big { width: 5ch; text-align: right; flex: none; }
+  .facts { color: var(--dim); flex-wrap: wrap; gap: 0 2.5ch; }
+  .facts b { color: var(--text); font-weight: normal; }
+  .card.flash fieldset { animation: ready 1.6s ease-out; }
+  @keyframes ready { from { box-shadow: 0 0 0 4px var(--low); } }
+  @media (prefers-reduced-motion: reduce) { .card.flash fieldset { animation: none; } }
+</style>
+{% endblock %}
+{% block body %}
+{% if not boxes %}
+<p>No GPU rented.</p>
+<p class="dim">This page checks every 10 seconds and shows each GPU as soon as it's rented.</p>
+{% else %}
+<header>
+  <strong>GPUs</strong>
+  <span>{{ boxes | length }} rented</span>
+  <span>${{ "%.2f" | format(boxes.values() | sum(attribute="price_per_hr")) }}/h</span>
+  <span>spent <strong id="spent">-</strong></span>
+  <span id="ready" class="dim">connecting…</span>
+  <button id="sound" type="button" aria-pressed="false">🔕 sound off</button>
+</header>
+
+<div class="cards">
+  {% for name, s in boxes.items() %}
+  <a class="card" href="/gpu?box={{ name | urlencode }}" data-box="{{ name }}" data-state="waiting">
+    <fieldset>
+      <legend><strong>{{ s.gpu }}</strong> {{ s.engine }}</legend>
+      <div class="row spread head">
+        <span class="dim">{{ name or "main" }} · vast {{ s.instance_id }}</span>
+        <span><span class="clock">-</span>  <span class="cost">-</span></span>
+      </div>
+      <div class="row"><span class="state">connecting…</span></div>
+      <div class="live">
+        <div class="row util-row"><pre class="graph util-graph" data-rows="3" aria-hidden="true"></pre><span class="big util">-</span></div>
+        <div class="row"><span class="k">vram</span><span class="bar vram-bar"><span class="fill"></span><span class="empty"></span></span><span class="v vram">-</span></div>
+        <div class="row"><span class="k">power</span><span class="bar power-bar"><span class="fill"></span><span class="empty"></span></span><span class="v power">-</span></div>
+        <div class="row facts">
+          <span>cpu <b class="cpu">-</b></span><span>mem <b class="mem">-</b></span>
+          <span>↓ <b class="rx">-</b> ↑ <b class="tx">-</b></span><span class="temp">-</span>
+        </div>
+      </div>
+    </fieldset>
+  </a>
+  {% endfor %}
+</div>
+
+<script>
+(function () {
+  const BOXES = {{ boxes | tojson }};
+{% include "_gpu_draw.html" %}
+  const cards = {};
+  document.querySelectorAll(".card").forEach(el => { cards[el.dataset.box] = {el, util: [], engine: null}; });
+  const q = (c, sel) => c.el.querySelector(sel);
+  const gib = b => (b / 2 ** 30).toFixed(1);
+
+  function setState(c, state, text) { c.el.dataset.state = state; q(c, ".state").textContent = text; }
+
+  function summary() {
+    const all = Object.values(cards), ready = all.filter(c => c.el.dataset.state === "ready").length;
+    $("ready").textContent = ready + "/" + all.length + " ready";
+    document.title = ready + "/" + all.length + " ready · GPUs";
+  }
+
+  window.onBoxSample = function (box, d) {
+    const c = cards[box];
+    if (!c) return;
+    if (c.engine === false && d.engine) {  // seen turning ready on this page; a box that was already ready stays quiet
+      window.chime();
+      c.el.classList.remove("flash"); void c.el.offsetWidth; c.el.classList.add("flash");
+    }
+    c.engine = d.engine;
+    setState(c, d.engine ? "ready" : "loading", d.engine ? "● ready" : "○ loading");
+
+    const g = d.gpu || {}, cpu = d.cpu || {}, net = d.net || {};  // a reading that failed shows "-"
+    c.util.push(g.util);
+    if (c.util.length > HISTORY) c.util.shift();
+    graph(q(c, ".util-graph"), c.util, 100);
+    q(c, ".util").textContent = g.util == null ? DASH : g.util.toFixed(0) + "%";
+    bar(q(c, ".vram-bar"), g.vram_used != null && g.vram_total ? g.vram_used / g.vram_total : null);
+    q(c, ".vram").textContent = (g.vram_used == null ? DASH : (g.vram_used / 1024).toFixed(1)) + "/" +
+                                (g.vram_total == null ? DASH : (g.vram_total / 1024).toFixed(1)) + " GiB";
+    bar(q(c, ".power-bar"), g.power != null && g.power_limit ? g.power / g.power_limit : null);
+    q(c, ".power").textContent = fixed(g.power, 0) + "/" + fixed(g.power_limit, 0) + " W";
+    q(c, ".cpu").textContent = cpu.percent == null ? DASH : cpu.percent.toFixed(0) + "% of " + cores(cpu.cores);
+    q(c, ".mem").textContent = d.mem ? gib(d.mem.used) + "/" + gib(d.mem.limit) + " GiB" : DASH;
+    q(c, ".rx").textContent = rate(net.rx_rate);
+    q(c, ".tx").textContent = rate(net.tx_rate);
+    const temp = q(c, ".temp");
+    temp.textContent = g.temp == null ? DASH : g.temp.toFixed(0) + "°C";
+    temp.style.color = g.temp == null ? "" : g.temp < 70 ? "var(--low)" : g.temp < 83 ? "var(--mid)" : "var(--high)";
+    summary();
+  };
+
+  window.onBoxDown = function (box, reason) {
+    const c = cards[box];
+    if (!c) return;
+    setState(c, reason === "waiting for the instance to start" ? "waiting" : "down", reason);
+    summary();
+  };
+
+  function tick() {  // per-card time and cost, and what all of them have cost so far
+    let spent = 0;
+    for (const [box, c] of Object.entries(cards)) {
+      const s = BOXES[box];
+      if (!s.created_at) continue;
+      const t = since(s.created_at);
+      q(c, ".clock").textContent = t.text;
+      q(c, ".cost").textContent = "$" + (t.hours * s.price_per_hr).toFixed(2);
+      spent += t.hours * s.price_per_hr;
+    }
+    $("spent").textContent = "$" + spent.toFixed(2);
+  }
+  tick(); setInterval(tick, 1000);
+
+  const es = new EventSource("/gpu/stream");
+  es.onmessage = e => { const m = JSON.parse(e.data); window.onBoxSample(m.box, m.sample); };
+  es.addEventListener("down", e => { const m = JSON.parse(e.data); window.onBoxDown(m.box, m.reason); });
+  es.addEventListener("boxes", e => {  // a box was rented, returned or re-rented under its name: redraw the cards
+    const key = ids => JSON.stringify(Object.entries(ids).sort());
+    const shown = Object.fromEntries(Object.entries(BOXES).map(([box, s]) => [box, s.instance_id]));
+    if (key(JSON.parse(e.data)) !== key(shown)) location.reload();
+  });
+  es.onerror = () => {  // CLOSED = every box was returned (204)
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 5000);
+  };
+})();
+</script>
+{% endif %}
+{% endblock %}

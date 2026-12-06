@@ -1,0 +1,257 @@
+# Self-hosted papertight stack.
+#
+# Quick start:
+#   cp .env.example .env          # set passwords and LLM_API_KEY (or OPENROUTER_API_KEY / LLM_BASE_URL)
+#   docker compose up -d --build
+#
+# Optional profiles:
+#   docker compose --profile mcp up -d
+#   docker compose --profile xlsx-sandbox up -d
+#   docker compose --profile mail-in up -d
+#   docker compose --profile gpu-ocr up -d
+#   docker compose --profile backup up -d
+#
+# For live-reloading local development, layer docker-compose.dev.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+
+x-env: &env
+  DATABASE_URL: postgresql://classeur_app:${APP_DB_PASSWORD:-app}@db:5432/classeur
+  DATABASE_ADMIN_URL: postgresql://classeur:${POSTGRES_PASSWORD:-classeur}@db:5432/classeur
+  AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
+  DATA_DIR: /data
+  PUBLIC_HOSTS: ${PUBLIC_HOSTS-}
+  APP_URL: ${APP_URL-}
+  NOINDEX: ${NOINDEX-on}
+  ALLOW_SIGNUPS: ${ALLOW_SIGNUPS-off}
+  ALLOW_CORRECTIONS: ${ALLOW_CORRECTIONS-on}
+  LOCAL_OCR: ${LOCAL_OCR-on}
+  GPU_AUTOSCALE: ${GPU_AUTOSCALE-off}
+  DEMO_TELEMETRY: ${DEMO_TELEMETRY-off}
+  TELEMETRY_FULL_TEAMS: ${TELEMETRY_FULL_TEAMS-}
+  MAIL_IN_DOMAIN: ${MAIL_IN_DOMAIN-}
+  MAIL_IN_TEAMS: ${MAIL_IN_TEAMS-}
+  MAIL_IN_FREE_TEAMS: ${MAIL_IN_FREE_TEAMS-}
+  MAIL_IN_PORT: ${MAIL_IN_PORT-25}
+  MAIL_IN_DAILY_MAX: ${MAIL_IN_DAILY_MAX-200}
+  MCP_ENABLED: ${MCP_ENABLED-off}
+  MCP_TEAMS: ${MCP_TEAMS-}
+  MCP_ALLOW_LOCALHOST_REDIRECT: ${MCP_ALLOW_LOCALHOST_REDIRECT-on}
+  WEEKLY_EMAIL_TEAMS: ${WEEKLY_EMAIL_TEAMS-}
+  NUDGE_EMAIL_TEAMS: ${NUDGE_EMAIL_TEAMS-}
+  BILLING_ENABLED: ${BILLING_ENABLED-off}
+  LLM_BASE_URL: ${LLM_BASE_URL-}
+  CHAT_MODEL: ${CHAT_MODEL-}
+  EXTRACT_MODEL: ${EXTRACT_MODEL-}
+  TRANSLATE_MODEL: ${TRANSLATE_MODEL-}
+  EXTRACT_REASONING: ${EXTRACT_REASONING-off}
+  EXTRACT_CONCURRENCY: ${EXTRACT_CONCURRENCY-8}
+  LLM_REASONING: ${LLM_REASONING-}
+  LLM_PROVIDER_JSON: ${LLM_PROVIDER_JSON-}
+  XLSX_FOOTER_TEXT: ${XLSX_FOOTER_TEXT-}
+  XLSX_FOOTER_URL: ${XLSX_FOOTER_URL-}
+
+x-gpu-env: &gpu-env
+  GPU_MAX_PRICE: ${GPU_MAX_PRICE-}
+  GPU_TYPES: ${GPU_TYPES-RTX 3090}
+  GPU_TIER: ${GPU_TIER-on-demand}
+  GPU_ENGINE: ${GPU_ENGINE-paddleocr-vl}
+  GPU_IDLE_MINUTES: ${GPU_IDLE_MINUTES-30}
+  GPU_PADDLE_IMAGE: ${GPU_PADDLE_IMAGE-}
+
+x-python: &python
+  build: .
+  env_file:
+    - {path: .env, required: false}
+  environment: *env
+  volumes: ["data:/data", "hf-cache:/root/.cache"]
+  depends_on: {db: {condition: service_healthy}}
+  restart: unless-stopped
+  init: true
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: classeur
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-classeur}
+      POSTGRES_DB: classeur
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "classeur"], interval: 2s, retries: 30}
+    restart: unless-stopped
+
+  embed:
+    # llama.cpp server (arm64/amd64, pinned by digest) serving Microsoft Harrier Q8_0 GGUF.
+    image: ${EMBED_IMAGE:-ghcr.io/ggml-org/llama.cpp:full@sha256:17b7e23a19e3971267cc545f0f3f5e2c5d4cee1840967bddbc7694b4bd9996e4}
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        REV=f9b9dc8d367d443f2479d27aa5d8d2850c0774ee
+        GGUF="/models/harrier-oss-v1-0.6b-$$REV-q8_0.gguf"
+        if [ ! -f "$$GGUF" ]; then
+          SRC=$$(python3 -c "from huggingface_hub import snapshot_download; print(snapshot_download('microsoft/harrier-oss-v1-0.6b', revision='$$REV'))")
+          python3 /app/convert_hf_to_gguf.py "$$SRC" --outtype q8_0 --outfile "$$GGUF.tmp"
+          mv "$$GGUF.tmp" "$$GGUF"
+        fi
+        exec /app/llama-server -m "$$GGUF" --embeddings --pooling last --host 0.0.0.0 --port 80 -c 4096 -b 4096 -ub 4096 --alias harrier
+    volumes: ["hf-cache:/root/.cache", "embed-models:/models"]
+    healthcheck: {test: ["CMD", "curl", "-sf", "http://127.0.0.1:80/health"], interval: 5s, retries: 360}
+    restart: unless-stopped
+
+  app:
+    <<: *python
+    environment:
+      <<: [*env, *gpu-env]
+      LLM_API_KEY: ${LLM_API_KEY-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY-}
+      MAIL_FROM: ${MAIL_FROM-}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL-}
+      SMTP_HOST: ${SMTP_HOST-}
+      SMTP_PORT: ${SMTP_PORT-587}
+      SMTP_USER: ${SMTP_USER-}
+      SMTP_PASS: ${SMTP_PASS-}
+      SMTP_TLS: ${SMTP_TLS-on}
+      RESEND_API_KEY: ${RESEND_API_KEY-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL-}
+      DEMO_TELEMETRY_TOKEN: ${DEMO_TELEMETRY_TOKEN-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS-127.0.0.1}
+      XLSX_SANDBOX: ${XLSX_SANDBOX-off}
+      XLSX_JOBS_DIR: /jobs
+      SQL_SANDBOX_URL: http://sql-sandbox:8001
+      SQL_SANDBOX_SECRET: ${SQL_SANDBOX_SECRET-}
+      POLAR_ENV: ${POLAR_ENV-sandbox}
+      POLAR_ACCESS_TOKEN: ${POLAR_ACCESS_TOKEN-}
+      POLAR_WEBHOOK_SECRET: ${POLAR_WEBHOOK_SECRET-}
+      POLAR_PRODUCT_ESSENTIAL_MONTHLY: ${POLAR_PRODUCT_ESSENTIAL_MONTHLY-}
+      POLAR_PRODUCT_ESSENTIAL_YEARLY: ${POLAR_PRODUCT_ESSENTIAL_YEARLY-}
+      POLAR_PRODUCT_PRO_MONTHLY: ${POLAR_PRODUCT_PRO_MONTHLY-}
+      POLAR_PRODUCT_PRO_YEARLY: ${POLAR_PRODUCT_PRO_YEARLY-}
+      POLAR_PRODUCT_FOUNDING: ${POLAR_PRODUCT_FOUNDING-}
+    command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--timeout-graceful-shutdown", "5"]
+    ports: ["${APP_BIND:-127.0.0.1:8000}:8000"]
+    volumes: ["data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]
+    networks: [default, sandbox]
+
+  worker:
+    <<: *python
+    command: ["python", "-m", "classeur.worker"]
+
+  extract:
+    <<: *python
+    environment:
+      <<: *env
+      LLM_API_KEY: ${LLM_API_KEY-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY-}
+    command: ["python", "-m", "classeur.extract_worker"]
+
+  embed-worker:
+    <<: *python
+    command: ["python", "-m", "classeur.search", "watch"]
+    depends_on: {db: {condition: service_healthy}, embed: {condition: service_healthy}}
+
+  # --- Optional profiles ---
+
+  mail:
+    <<: *python
+    profiles: ["mail-in"]
+    command: ["python", "-m", "classeur.mail_in"]
+    ports: ["${MAIL_IN_PORT:-25}:25"]
+    mem_limit: 1g
+
+  fallback:
+    <<: *python
+    profiles: ["gpu-ocr"]
+    command: ["python", "-m", "classeur.worker", "fallback"]
+
+  ocr:
+    <<: *python
+    profiles: ["gpu-ocr"]
+    environment:
+      <<: [*env, *gpu-env]
+      VAST_API_KEY: ${VAST_API_KEY-}
+    volumes: ["data:/data", "hf-cache:/root/.cache", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
+    command: ["python", "-m", "classeur.ocr_worker"]
+
+  gpu:
+    <<: *python
+    profiles: ["gpu-ocr", "tools"]
+    environment:
+      <<: [*env, *gpu-env]
+      VAST_API_KEY: ${VAST_API_KEY-}
+    volumes: ["data:/data", "hf-cache:/root/.cache", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
+    entrypoint: ["python", "-m", "classeur.gpu"]
+    restart: "no"
+
+  xlsx-sandbox:
+    build: ./docker/xlsx-sandbox
+    profiles: ["xlsx-sandbox"]
+    network_mode: none
+    ipc: none
+    read_only: true
+    tmpfs: ["/tmp:size=1g,mode=0711,nosuid,nodev"]
+    volumes: ["xlsx-jobs:/jobs"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, KILL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls:
+      kernel.msgmni: 0
+      kernel.sem: "0 0 0 0"
+      kernel.shm_rmid_forced: 1
+      kernel.shmmni: 1
+      fs.mqueue.queues_max: 0
+    cpus: "1.0"
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 64
+    restart: unless-stopped
+
+  sql-sandbox:
+    build: ./docker/sql-sandbox
+    profiles: ["mcp"]
+    environment:
+      SQL_SANDBOX_SECRET: ${SQL_SANDBOX_SECRET-}
+      SANDBOX_CACHE: /cache
+    networks: [sandbox]
+    cpus: "1.0"
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    read_only: true
+    tmpfs: ["/cache:size=256m,noexec,nosuid,nodev,uid=10001,gid=10001", "/tmp:size=32m,noexec,nosuid,nodev"]
+    restart: unless-stopped
+
+  backup:
+    build: ./docker/backup
+    profiles: ["backup"]
+    environment:
+      PGHOST: db
+      PGUSER: classeur
+      PGDATABASE: classeur
+      PGPASSWORD: ${POSTGRES_PASSWORD:-classeur}
+      BACKUP_RECIPIENT: ${BACKUP_RECIPIENT-}
+      BACKUP_S3_PROVIDER: ${BACKUP_S3_PROVIDER-Other}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET-}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY-}
+      BACKUP_PREFIX: ${BACKUP_PREFIX-papertight}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS-7}
+      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE-0 3 * * *}
+    volumes: ["data:/data:ro"]
+    depends_on: {db: {condition: service_healthy}}
+    restart: unless-stopped
+    init: true
+
+volumes:
+  pgdata: {}
+  data: {}
+  hf-cache: {}
+  embed-models: {}
+  xlsx-jobs: {driver: local, driver_opts: {type: tmpfs, device: tmpfs, o: "size=1g,mode=0700"}}
+
+networks:
+  sandbox: {internal: true}

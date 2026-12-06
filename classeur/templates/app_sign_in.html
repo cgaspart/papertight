@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ words.title }}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; color: #0f172a;
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: linear-gradient(#f8fbff, #e4effd); }
+  main { width: 100%; max-width: 420px; padding: 32px 28px; border-radius: 28px; text-align: center;
+         background: rgb(255 255 255 / 0.82); border: 1px solid rgb(255 255 255 / 0.95);
+         box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 14px 34px -22px rgb(0 20 60 / 0.55); }
+  .brand { margin: 0 0 18px; font-weight: 700; letter-spacing: -0.01em; }
+  h1 { margin: 0 0 10px; font-size: 1.2rem; line-height: 1.4; overflow-wrap: anywhere; }
+  p { margin: 0 0 22px; color: #50607a; font-size: 0.95rem; }
+  form { display: grid; gap: 10px; }
+  button { font: inherit; font-weight: 600; padding: 0.65rem 1.25rem; border-radius: 999px; cursor: pointer;
+           border: 1px solid rgb(15 23 42 / 0.12); color: #0f172a; background: rgb(255 255 255 / 0.6); }
+  button.yes { color: #1e293b; border-color: rgb(255 255 255 / 0.95);
+               background: linear-gradient(#f6fcb4, #dcf26c 60%, #c9e554);
+               box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 8px 18px -8px rgb(170 205 60 / 0.9); }
+  button:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="brand">papertight</p>
+  {% if kind == "consent" %}
+  <h1>{{ question }}</h1>
+  <p>{{ words.note }}</p>
+  <form method="post" action="/auth/app/consent">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="account" value="{{ account }}">
+    <button class="yes" type="submit" name="action" value="approve">{{ words.approve }}</button>
+    <button type="submit" name="action" value="cancel">{{ words.cancel }}</button>
+  </form>
+  {% else %}
+  <h1>{{ words[kind] }}</h1>
+  {% endif %}
+</main>
+</body>
+</html>

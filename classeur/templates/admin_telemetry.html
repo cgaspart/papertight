@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if refresh and tab != 'gpu' %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}
+  <title>{{ titles[tab][0] if not focused else 'Trace' }} · Admin · papertight</title>
+  <style>
+    /* The app's own look (web/src/index.css): cloud white for most of the page, sky for the panels that stand beside
+       it, lime for the one thing that is active, ink for words, red only for what went wrong. */
+    {% for weight, file in fonts %}@font-face { font-family: "Hind"; font-weight: {{ weight }}; font-display: swap; src: url("{{ file }}") format("woff2"); }
+    {% endfor %}
+    :root { color-scheme: light; --ink: #0f172a; --soft: #50607a; --sky: #60a5fa; --deep: #1d4ed8; --lime: #dcf26c;
+      --edge: rgb(255 255 255 / .95); --line: rgb(15 23 42 / .08); --red: #a8261d; --red-wash: #fde8e4;
+      --font: "Hind", "Frutiger Next", "Segoe UI", "Lucida Grande", system-ui, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); color: var(--ink);
+      font: 16px/1.5 var(--font); background: linear-gradient(165deg, #fdfeff 0%, #eef5ff 46%, #dbeafe 100%) fixed; }
+    h1, h2, h3, p, dl, dd, ol, ul, figure { margin: 0; }
+    ol, ul { padding: 0; list-style: none; }
+    a { color: var(--deep); text-underline-offset: .2em; }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .soft, time, .ticks { color: var(--soft); font-size: .875rem; }
+    time, .number, .delta, .mono, dd, .count { font-variant-numeric: tabular-nums; }
+    time, .number, .delta { white-space: nowrap; }
+    .mono { font-family: var(--mono); font-size: .8125rem; }
+
+    /* The side bar: a sky panel, as in the app, with a lime pill on the view that is open. */
+    .side { position: sticky; top: 0; height: 100dvh; padding: .75rem 0 .75rem .75rem; }
+    .side-panel { height: 100%; display: flex; flex-direction: column; gap: 1.15rem; padding: 1rem .7rem .9rem; overflow-y: auto;
+      border: 1px solid var(--edge); border-radius: 26px; background: linear-gradient(rgb(228 240 255 / .78), rgb(205 226 255 / .66));
+      box-shadow: inset 0 1px 0 var(--edge), 0 14px 34px -22px rgb(0 20 60 / .55); }
+    .brand { display: flex; align-items: baseline; gap: .45rem; padding: .1rem .65rem; color: var(--ink); text-decoration: none;
+      font-size: 1.3125rem; font-weight: 600; letter-spacing: -.02em; }
+    .brand span { font-size: .875rem; font-weight: 500; letter-spacing: 0; color: var(--soft); }
+    .side nav { display: grid; gap: .12rem; }
+    .side h2 { padding: 0 .65rem .15rem; font-size: .875rem; font-weight: 500; color: var(--soft); }
+    .side nav a { display: flex; align-items: center; gap: .6rem; padding: .4rem .65rem; border-radius: 999px; color: var(--ink);
+      text-decoration: none; font-weight: 500; line-height: 1.35; }
+    .side nav a:hover { background: rgb(255 255 255 / .55); }
+    .side nav a[aria-current] { font-weight: 600; background: linear-gradient(#f6fcb4, var(--lime) 60%, #c9e554);
+      box-shadow: inset 0 1px 0 var(--edge), 0 8px 18px -10px rgb(170 205 60 / .9); }
+    .side nav svg { flex: none; width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.9;
+      stroke-linecap: round; stroke-linejoin: round; translate: 0 -1px; }
+    .side nav .pill { margin-left: auto; }
+    .side .foot { margin-top: auto; display: grid; gap: .45rem; padding: .25rem .65rem 0; font-size: .9375rem; }
+    .side .foot a { color: var(--ink); }
+
+    main { min-width: 0; width: 100%; max-width: 100rem; padding: 1.5rem clamp(16px, 3vw, 2.5rem) 3.5rem; }
+    .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .8rem 1.5rem; margin-bottom: 1.3rem; }
+    h1 { font-size: clamp(1.75rem, 3vw, 2.375rem); font-weight: 600; line-height: 1.1; letter-spacing: -.025em; }
+    .top p { margin-top: .35rem; max-width: 62ch; color: var(--soft); }
+    h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -.005em; }
+    .tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .seg { display: inline-flex; padding: 3px; border: 1px solid var(--edge); border-radius: 999px; background: rgb(255 255 255 / .56);
+      box-shadow: inset 0 1px 0 var(--edge); }
+    .seg a { padding: .28rem .85rem; border-radius: 999px; color: var(--soft); text-decoration: none; font-size: .9375rem; font-weight: 500; white-space: nowrap; }
+    .seg a:hover { color: var(--ink); }
+    .seg a[aria-current] { color: var(--ink); background: linear-gradient(#bfdbfe, #93c5fd); box-shadow: inset 0 1px 0 rgb(255 255 255 / .7); }
+
+    /* Buttons and fields. Lime is the page's one main action; the rest are quiet glass. */
+    select, input[type=search], input[type=text], input[type=email], input[type=date], button, .button { min-height: 2.4rem;
+      border: 1px solid rgb(15 23 42 / .1); border-radius: 12px; padding: .4rem .75rem; background: rgb(255 255 255 / .8);
+      color: var(--ink); font: inherit; font-size: .9375rem; }
+    input[type=search], input[type=text], input[type=email] { width: 100%; }
+    select:focus, input:focus { outline: none; border-color: var(--sky); box-shadow: 0 0 0 3px rgb(96 165 250 / .25); }
+    button, .button { display: inline-flex; align-items: center; gap: .35rem; border-radius: 999px; padding-inline: 1.05rem;
+      font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
+    .button, button.quiet { border-color: var(--edge); background: rgb(255 255 255 / .56); box-shadow: inset 0 1px 0 var(--edge); font-weight: 500; }
+    .button:hover, button.quiet:hover { background: rgb(255 255 255 / .9); }
+    .button.active { background: linear-gradient(#bfdbfe, #93c5fd); }
+    button { border-color: var(--edge); background: linear-gradient(#f6fcb4, var(--lime) 60%, #c9e554);
+      box-shadow: inset 0 1px 0 var(--edge), 0 8px 18px -10px rgb(170 205 60 / .9); }
+    button.danger { color: white; border-color: var(--red); background: var(--red); box-shadow: none; }
+    button:active, .button:active { transform: scale(.97); }
+
+    .pill { display: inline-flex; align-items: center; gap: .3rem; padding: .08rem .55rem; border-radius: 999px; font-size: .8125rem;
+      font-weight: 500; white-space: nowrap; color: #1e3a8a; background: rgb(96 165 250 / .2); }
+    .pill.live::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--deep); }
+    .pill.warning { color: var(--ink); background: rgb(255 255 255 / .7); box-shadow: inset 0 0 0 1px rgb(15 23 42 / .3); }
+    .pill.error { color: var(--red); background: var(--red-wash); }
+    .pill.tool { color: var(--ink); background: rgb(255 255 255 / .75); font-family: var(--mono); font-size: .75rem; }
+
+    /* A sheet of glass, and its sky twin for what stands beside the main thing. */
+    .sheet, .scroller, .filters, .activity, .panel, .gpu-card, .health-card, .empty, .trace article {
+      border: 1px solid var(--edge); border-radius: 20px; background: rgb(255 255 255 / .62);
+      box-shadow: inset 0 1px 0 var(--edge), 0 14px 34px -22px rgb(0 20 60 / .55); }
+    .sheet { padding: 1.15rem 1.3rem; }
+    .sheet.sky { background: linear-gradient(rgb(228 240 255 / .78), rgb(205 226 255 / .66)); }
+    .sheet > h2 + p { margin-top: .15rem; }
+    .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; align-content: start; min-width: 0; }
+    .section-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .75rem; margin: 1.5rem 0 .6rem; }
+    .section-title:first-child { margin-top: 0; }
+
+    /* A row of numbers on one sheet: hairlines between them, no card each. */
+    .strip, .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); padding: 0; overflow: hidden; margin-bottom: 1.1rem; }
+    .strip > div, .metrics > div { padding: .95rem 1.2rem 1rem; min-width: 0; box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line); }
+    .strip dt, .metrics dt { color: var(--soft); font-size: .9375rem; }
+    .strip dd, .metrics dd { margin-top: .05rem; font-size: clamp(1.5rem, 2.3vw, 2rem); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+    .strip .sub, .metrics .sub { display: block; margin-top: .1rem; font-size: .875rem; font-weight: 400; letter-spacing: 0; color: var(--soft); }
+
+    /* Overview: the funnel and the weeks on the left, a tall sky panel on the right. */
+    .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 20.5rem); gap: 1.1rem; align-items: start; }
+    .funnel-sheet { padding: 1.35rem 1.5rem 1.5rem; border-radius: 26px; }
+    .funnel { display: grid; gap: .6rem; margin-top: .9rem; }
+    .funnel + h2 { margin-top: 1.6rem; padding-top: 1.35rem; border-top: 1px solid var(--line); }
+    .step { display: grid; grid-template-columns: minmax(8.5rem, 12.5rem) minmax(5rem, 1fr) 3.3rem 5.6rem 4.4rem; align-items: center; gap: .9rem; }
+    .step.head { color: var(--soft); font-size: .875rem; align-items: end; }
+    .step.head span:nth-child(n+3) { text-align: right; }
+    .step .name { font-weight: 500; line-height: 1.3; }
+    .step .name small { display: block; color: var(--soft); font-size: .875rem; font-weight: 400; }
+    .step .share { text-align: right; color: var(--soft); }
+    .step .count { text-align: right; font-size: 1.625rem; font-weight: 600; line-height: 1; letter-spacing: -.02em; }
+    .step .new { text-align: right; color: var(--deep); font-weight: 500; }
+    .step .new.none { color: var(--soft); font-weight: 400; }
+    /* The app's tube: a glass lying down, filled with sky from the left. Here the level is the share of the step above. */
+    .tube { position: relative; height: 1.125rem; overflow: hidden; border: 1px solid var(--edge); border-radius: 999px;
+      background: linear-gradient(90deg, rgb(226 236 250 / .9), rgb(238 244 252 / .6) 55%, rgb(226 236 250 / .8));
+      box-shadow: inset 0 -8px 10px -9px rgb(0 60 140 / .45), inset 0 0 0 1px rgb(15 23 42 / .05), 0 8px 14px -12px rgb(0 20 60 / .6); }
+    .tube > i { position: absolute; inset-block: 0; left: 0; min-width: 3px; border-radius: inherit;
+      background: linear-gradient(to top, #3b82f6, var(--sky) 50%, #bfdbfe); animation: pour .7s cubic-bezier(.2, .7, .2, 1) backwards;
+      animation-delay: calc(var(--i, 0) * 70ms); }
+    .tube > i.dry { min-width: 0; }
+    .tube::after { content: ""; position: absolute; inset: 2px 6px auto 6px; height: 30%; border-radius: 999px; background: rgb(255 255 255 / .5); pointer-events: none; }
+    @keyframes pour { from { width: 0; } }
+    @media (prefers-reduced-motion: reduce) { .tube > i { animation: none; } }
+
+    .weeks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0; overflow: hidden; }
+    .weeks > div { padding: 1rem 1.2rem 1.05rem; box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line); }
+    .weeks dt { color: var(--soft); font-size: .9375rem; line-height: 1.3; min-height: 2.6em; }
+    .weeks dd { font-size: 2rem; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; }
+    .weeks .sub { display: block; font-size: .875rem; color: var(--soft); }
+    .weeks .sub b { color: var(--deep); font-weight: 600; }
+
+    .beside { display: grid; gap: 1.5rem; padding: 1.25rem 1.3rem 1.4rem; border-radius: 26px; }
+    .beside section + section { padding-top: 1.3rem; border-top: 1px solid rgb(15 23 42 / .08); }
+    .beside h2 { margin-bottom: .5rem; }
+    .needs a { display: flex; align-items: baseline; gap: .65rem; padding: .28rem 0; color: var(--ink); text-decoration: none; line-height: 1.35; }
+    .needs a::before { content: ""; flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: var(--lime);
+      box-shadow: inset 0 1px 0 white, 0 0 0 1px rgb(120 150 20 / .55); }
+    .needs a:hover span { text-decoration: underline; text-underline-offset: .2em; }
+    .mrr { font-size: 2.5rem; font-weight: 600; line-height: 1.05; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+    .mrr small { font-size: 1rem; font-weight: 400; letter-spacing: 0; color: var(--soft); }
+    .facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1rem; margin-top: .6rem; font-size: .9375rem; }
+    .facts dt { color: var(--soft); } .facts dd { text-align: right; font-weight: 500; }
+    .lately li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .75rem; padding: .28rem 0; font-size: .9375rem; line-height: 1.35; }
+    .lately strong { font-weight: 600; }
+
+    /* Bars: sky liquid for people, a pale cap for robots. */
+    .activity { padding: 1.1rem 1.3rem; margin-bottom: 1.1rem; }
+    .activity figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; margin-bottom: .8rem; }
+    .bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: clamp(2px, .8vw, 8px); height: 5.5rem; border-bottom: 1px solid var(--line); }
+    .bars.tall { height: 9rem; }
+    .bars > span { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-height: 1px; }
+    .bars i { display: block; background: linear-gradient(to top, #3b82f6, var(--sky) 60%, #93c5fd); border-radius: 5px 5px 0 0; min-height: 0; }
+    .bars i.robots { background: rgb(15 23 42 / .16); }
+    .bars i.robots + i { border-radius: 0; }
+    .bars > span:not(:has(i)) { height: auto; background: linear-gradient(to top, #3b82f6, var(--sky) 60%, #93c5fd); border-radius: 5px 5px 0 0; }
+    .ticks { display: flex; justify-content: space-between; margin-top: .4rem; }
+    .key { display: inline-flex; align-items: center; gap: .35rem; margin-left: .9rem; }
+    .key::before { content: ""; width: .7rem; height: .7rem; border-radius: 3px; background: var(--sky); }
+    .key.robots::before { background: rgb(15 23 42 / .16); }
+
+    .quarters { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1.1rem; margin-bottom: 1.1rem; align-items: start; }
+    .ranked li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem 1rem; padding: .34rem 0; }
+    .ranked li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ranked li b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .ranked li i { grid-column: 1 / -1; height: 3px; border-radius: 999px; background: linear-gradient(90deg, var(--sky), #93c5fd); }
+    .ranked + .soft, .sheet > h2 + .ranked { margin-top: .55rem; }
+
+    /* System views. */
+    .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .8rem; margin-bottom: 1.1rem; }
+    .health-card { padding: .75rem 1rem .85rem; border-radius: 16px; }
+    .health-card h3 { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: .3rem; font-size: .875rem; font-weight: 500; color: var(--soft); }
+    .health-card .val { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-weight: 500; }
+    .filters { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; padding: .85rem 1rem; margin-bottom: 1.1rem; }
+    .filters div { display: grid; gap: .15rem; }
+    .filters .grow { flex: 1 1 13rem; }
+    .filters label { font-size: .875rem; color: var(--soft); }
+    .people .check { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.4rem; }
+    .notice { display: grid; gap: .5rem; margin-bottom: 1.1rem; padding: .85rem 1.1rem; border-radius: 16px; }
+    .notice.ok { background: linear-gradient(rgb(228 240 255 / .9), rgb(205 226 255 / .8)); border: 1px solid var(--edge); }
+    .notice.error { background: var(--red-wash); border: 1px solid #f2c3bb; color: var(--red); }
+    .notice input { font-family: var(--mono); font-size: .8125rem; }
+    .people form.inline { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+    .people td.actions-cell { width: 13.5rem; min-width: 13.5rem; }
+    .people td.who-cell { min-width: 14.5rem; }
+    .people td.actions-cell > * { display: inline-block; vertical-align: top; margin: 0 .5rem .3rem 0; }
+    .people td.actions-cell details[open] { display: block; }
+    .people td.actions-cell summary { line-height: 2.4rem; }
+    .people td.use-cell { min-width: 14rem; }
+    .people td.number, .nowrap { white-space: nowrap; }
+    .scroller { overflow-x: auto; margin-bottom: 1.1rem; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9375rem; }
+    th { font-size: .875rem; font-weight: 500; color: var(--soft); white-space: nowrap; }
+    th, td { padding: .65rem .95rem; vertical-align: top; border-bottom: 1px solid var(--line); }
+    tr:last-child td { border-bottom: 0; }
+    th.number, td.number { text-align: right; }
+    td.activity-cell { min-width: 16rem; width: 48%; overflow-wrap: anywhere; }
+    .sheet table { margin: .4rem -0.95rem -.5rem; width: calc(100% + 1.9rem); }
+    .links { display: flex; flex-wrap: wrap; gap: .2rem .75rem; min-width: 6rem; font-size: .875rem; }
+    .subject { margin-top: .2rem; }
+    .preview { margin-top: .2rem; padding-inline-start: .6rem; border-inline-start: 2px solid var(--sky); color: var(--soft); font-size: .875rem; }
+    .meta-row { display: flex; flex-wrap: wrap; gap: .3rem .7rem; margin-top: .25rem; font-size: .8125rem; color: var(--soft); }
+    .gpu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: .9rem; margin-bottom: 1.1rem; }
+    .gpu-card { display: grid; gap: .6rem; padding: 1rem 1.1rem; }
+    .gpu-card-head { display: flex; justify-content: space-between; align-items: start; gap: .6rem; }
+    .gpu-meters { display: grid; gap: .45rem; font-size: .875rem; }
+    .meter-row { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr) auto; align-items: center; gap: .55rem; }
+    .meter-track { height: 8px; overflow: hidden; border-radius: 999px; background: rgb(15 23 42 / .08); }
+    .meter-fill { display: block; height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, var(--sky)); transition: width .25s ease; }
+    .gpu-facts { display: flex; flex-wrap: wrap; gap: .35rem .9rem; padding-top: .45rem; border-top: 1px solid var(--line); font-size: .8125rem; color: var(--soft); }
+    .panel { padding: .85rem 1.1rem; margin-bottom: 1.1rem; border-radius: 16px; }
+    .back, .trace-heading { margin-bottom: .85rem; }
+    .trace-heading { overflow-wrap: anywhere; }
+    .trace { display: grid; gap: .7rem; }
+    .trace article { min-width: 0; padding: .9rem 1.1rem; border-radius: 16px; border-inline-start: 4px solid rgb(15 23 42 / .12); }
+    .trace article.level-error { border-inline-start-color: var(--red); }
+    .trace article.level-warning { border-inline-start-color: var(--ink); }
+    .trace article.kind-answer, .trace article.kind-started { border-inline-start-color: var(--sky); }
+    .event-label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
+    .delta { padding: .05rem .45rem; border-radius: 999px; font-family: var(--mono); font-size: .75rem; font-weight: 600; color: #1e3a8a; background: rgb(96 165 250 / .2); }
+    .card-body { display: grid; gap: .4rem; margin-top: .5rem; }
+    .kv { display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .875rem; color: var(--soft); }
+    .kv strong { color: var(--ink); font-weight: 600; }
+    .answer-text, .question-text, .error-box, .feedback-box { margin: 0; padding: .65rem .85rem; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; }
+    .answer-text { background: rgb(255 255 255 / .75); border: 1px solid var(--line); }
+    .question-text { background: rgb(96 165 250 / .16); border: 1px solid rgb(96 165 250 / .35); font-weight: 500; }
+    .error-box { background: var(--red-wash); border: 1px solid #f2c4bc; color: var(--red); font: .8125rem/1.5 var(--mono); }
+    .feedback-box { background: rgb(255 255 255 / .75); border: 1px solid rgb(15 23 42 / .3); }
+    details { margin-top: .25rem; }
+    summary { cursor: pointer; color: var(--deep); font-size: .875rem; font-weight: 500; }
+    pre { margin: .45rem 0 0; padding: .65rem .8rem; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 10px;
+      background: rgb(255 255 255 / .6); font: .8125rem/1.5 var(--mono); }
+    .footer { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1rem; }
+    .empty { padding: 1.1rem 1.25rem; margin-bottom: 1.1rem; color: var(--soft); }
+
+    @media (max-width: 75rem) {
+      .overview { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 58rem) {
+      body { display: block; }
+      .side { position: static; height: auto; padding: .6rem .6rem 0; }
+      .side-panel { flex-direction: row; align-items: center; gap: .4rem 1rem; padding: .55rem .7rem; border-radius: 20px; overflow-x: auto; }
+      .side h2, .side .foot span, .side nav svg { display: none; }
+      .side nav { display: flex; gap: .15rem; }
+      .side nav a { white-space: nowrap; padding: .32rem .7rem; }
+      .side .foot { margin: 0 0 0 auto; padding: 0; white-space: nowrap; }
+    }
+    @media (max-width: 42rem) {
+      .step { grid-template-columns: minmax(0, 1fr) auto auto; gap: .2rem .8rem; }
+      .step.head { display: none; }
+      .step .tube { grid-column: 1 / -1; grid-row: 2; }
+      .step .share { grid-row: 3; grid-column: 1; text-align: left; font-size: .875rem; }
+      .step .share:not(:empty)::after { content: " " attr(data-of); }
+      .weeks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .weeks > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+      .step .new { grid-row: 3; grid-column: 2 / -1; font-size: .875rem; }
+      .step .count { grid-column: 2 / -1; }
+      .funnel { gap: .95rem; }
+    }
+  </style>
+</head>
+{% macro status(event) -%}
+  {% if event.outcome or event.status is defined or event.level != 'info' or event.event == 'chat.started' %}
+    {% set lvl = 'error' if event.outcome in ('Provider error', 'Timed out', 'Error', 'Incomplete', 'Interrupted')
+                 else 'warning' if event.outcome in ('Blank', 'Truncated', 'Tool budget reached')
+                 else 'live' if event.status in ('done', 200, 204)
+                 else 'error' if event.status == 'failed' or (event.status is number and event.status >= 500)
+                 else 'warning' if event.status == 'retry' or (event.status is number and event.status >= 400)
+                 else event.level %}
+    <span class="pill {{ lvl }}">{{ event.outcome or event.status|default('Pending' if event.event == 'chat.started' else event.level|capitalize) }}</span>
+  {% endif %}
+  {% if event.flagged %}<span class="pill warning">Flagged</span>{% endif %}
+{%- endmacro %}
+{% macro timestamp(event) -%}
+  <time datetime="{{ event.time }}">{{ event.time[5:10] }} {{ event.time[11:19] }}</time>
+{%- endmacro %}
+{% macro actor(event) -%}
+  {% set person = user_names.get(event.user_id, 'User ' ~ event.user_id) if event.user_id else none %}
+  {% set team = team_names.get(event.team_id, 'Team ' ~ event.team_id) if event.team_id else ('Visitor' if event.event.startswith('browser.') or event.event in ('page.viewed', 'access.requested') else 'Service') %}
+  {% if person %}{{ person }}{% if team != person %}<br>{% endif %}{% endif %}
+  {% if team != person %}<span class="soft">{{ team }}</span>{% endif %}
+{%- endmacro %}
+{% macro links(event) -%}
+  <div class="links">
+    {% if not focused and not (event.request_id or event.related_request_id or event.conversation_id or event.turn_id or event.document_id or event.job_id) %}
+      <a href="{{ trace_url(id=event.id) }}">Event</a>
+    {% endif %}
+    {% if event.related_request_id or event.request_id %}
+      <a href="{{ trace_url(request_id=event.related_request_id or event.request_id) }}">Request</a>
+    {% endif %}
+    {% if event.conversation_id %}
+      <a href="{{ trace_url(conversation_id=event.conversation_id) }}">Conversation</a>
+    {% elif event.turn_id %}
+      <a href="{{ trace_url(turn_id=event.turn_id) }}">Turn</a>
+    {% endif %}
+    {% if event.document_id %}
+      <a href="{{ trace_url(document_id=event.document_id) }}">Document {{ event.document_id }}</a>
+    {% endif %}
+    {% if event.job_id %}
+      <a href="{{ trace_url(job_id=event.job_id) }}">Job {{ event.job_id }}</a>
+    {% endif %}
+  </div>
+{%- endmacro %}
+{% macro label(event) -%}
+  {% if event.event == 'chat.started' %}Chat
+  {% elif event.event == 'browser.preview_chat_started' %}Preview chat
+  {% elif event.event == 'browser.chat_feedback' %}Wrong answer flagged
+  {% elif event.event == 'http.request' %}{{ event.method }} {{ event.route }}
+  {% else %}{{ event.event|replace('.', ' ')|replace('_', ' ')|capitalize }}
+  {% endif %}
+{%- endmacro %}
+{% set filters = summary %}
+{% set icons = {
+  'overview': '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  'visits': '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  'people': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  'subscriptions': '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/>',
+  'email': '<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m22 7-10 6L2 7"/>',
+  'chats': '<path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 21l2.1-5.4A8.5 8.5 0 1 1 21 11.5Z"/>',
+  'gpu': '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  'jobs': '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/>',
+  'requests': '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  'issues': '<path d="M10.3 3.9 2.4 17.5a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'logs': '<path d="M4 6h16M4 12h16M4 18h10"/>',
+} %}
+{# A business view starts clean: the team, severity, event and search filters belong to the system views. #}
+{% macro nav(group, clean=false) -%}
+  {% for key, name in group.items() %}
+    <a href="{{ url(tab=key, team_id=none, q=none, level=none, event=none, refresh=none) if clean else url(tab=key) }}"{% if tab == key and not focused %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">{{ icons[key]|safe }}</svg>{{ name }}
+      {% if key == 'issues' and filters.issues %}<span class="pill error number">{{ filters.issues }}</span>{% endif %}
+      {% if key == 'gpu' and gpu and gpu.active %}<span class="pill live number">{{ gpu.active|length }}</span>{% endif %}
+      {% if key == 'jobs' and health and (health.jobs.running or health.jobs.queued) %}<span class="pill number">{{ health.jobs.running + health.jobs.queued }}</span>{% endif %}
+    </a>
+  {% endfor %}
+{%- endmacro %}
+<body>
+  <aside class="side">
+    <div class="side-panel">
+      <a class="brand" href="{{ url(tab='overview', team_id=none, q=none, level=none, event=none, refresh=none) }}">papertight <span>admin</span></a>
+      <nav aria-label="Business"><h2>Business</h2>{{ nav(business_tabs, clean=true) }}</nav>
+      <nav aria-label="System"><h2>System</h2>{{ nav(system_tabs) }}</nav>
+      <div class="foot">
+        <span>Telemetry <span class="pill {{ 'live' if enabled else 'warning' }}">{{ 'Recording' if enabled else 'Capture paused' }}</span>
+          {% if at_capacity %}<span class="pill warning">Near storage limit</span>{% endif %}</span>
+        <a href="/home">Back to the app</a>
+      </div>
+    </div>
+  </aside>
+  <main>
+    <div class="top">
+      <div>
+        <h1>{{ 'Trace' if focused else titles[tab][0] }}</h1>
+        {% if not focused %}<p>{{ titles[tab][1] }}</p>{% endif %}
+      </div>
+      {% if not focused %}
+        <div class="tools">
+          <nav class="seg" aria-label="Window">
+            {% for key, window in windows.items() %}<a href="{{ url(period=key) }}"{% if key == period %} aria-current="true"{% endif %}>{{ window[0] }}</a>{% endfor %}
+          </nav>
+          {% if tab in system_tabs %}
+            <a class="button{% if refresh %} active{% endif %}" href="{{ url(refresh=0 if refresh else 10) }}">{{ 'Auto-refresh: 10s' if refresh else 'Auto-refresh: Off' }}</a>
+            <a class="button" href="{{ export_url() }}">Export JSONL</a>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+
+    {% if focused %}
+      <p class="back"><a href="{{ url(tab='chats', request_id=none, conversation_id=none, turn_id=none, document_id=none, job_id=none, id=none, after_id=none) }}">Back to the admin</a></p>
+      <h2 class="trace-heading">{{ target }}</h2>
+    {% elif tab in system_tabs %}
+      <section class="health" aria-label="System health">
+        <div class="health-card">
+          <h3><span>Job queue</span><a href="{{ url(tab='jobs') }}">View</a></h3>
+          <div class="val">
+            {% if health %}
+              {% if health.jobs.running %}<span class="pill live">{{ health.jobs.running }} running</span>{% endif %}
+              {% if health.jobs.queued %}<span class="pill">{{ health.jobs.queued }} queued</span>{% endif %}
+              {% if health.jobs.failed %}<span class="pill error">{{ health.jobs.failed }} failed</span>{% endif %}
+              {% if not (health.jobs.running or health.jobs.queued or health.jobs.failed) %}<span class="pill live">Idle</span>{% endif %}
+            {% else %}
+              <span class="soft">Unavailable</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="health-card">
+          <h3><span>GPUs</span><a href="{{ url(tab='gpu') }}">View</a></h3>
+          <div class="val">
+            {% if gpu and gpu.active %}
+              <span class="pill live">{{ gpu.active|length }} rented</span>
+              <span class="number">${{ '%.2f'|format(gpu.burn_rate) }}/h</span>
+            {% else %}
+              <span class="soft">None rented</span>
+              {% if gpu and gpu.autoscale.enabled %}<span class="pill">Autoscale on</span>{% endif %}
+            {% endif %}
+          </div>
+        </div>
+        <div class="health-card">
+          <h3><span>Workers (7d)</span><a href="{{ url(tab='logs') }}">Logs</a></h3>
+          <div class="val">
+            {% if workers %}
+              {% for name, info in workers.items()|sort %}
+                <span class="pill {{ 'live' if info.state == 'ok' else info.state }}" title="{{ info.event }}{% if info.reason %}: {{ info.reason }}{% endif %}">{{ name }}</span>
+              {% endfor %}
+            {% else %}
+              <span class="soft">No worker events yet</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="health-card">
+          <h3><span>Store &amp; docs</span></h3>
+          <div class="val">
+            <span class="number">{{ '%.1f'|format(used_mib) }} / {{ '%.0f'|format(max_mib) }} MiB</span>
+            {% if health %}
+              <span class="soft">{{ health.docs.total }} docs{% if health.docs.failed %} (<span style="color:var(--red)">{{ health.docs.failed }} failed</span>){% endif %}</span>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      <form class="filters" method="get" action="/admin/telemetry">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        {% if refresh %}<input type="hidden" name="refresh" value="{{ refresh }}">{% endif %}
+        <div>
+          <label for="telemetry-team">Team</label>
+          <select id="telemetry-team" name="team_id">
+            <option value="0">All teams</option>
+            {% for id in teams %}<option value="{{ id }}"{% if id == team_id %} selected{% endif %}>{{ team_names.get(id, 'Team ' ~ id) }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="telemetry-level">Severity</label>
+          <select id="telemetry-level" name="level">
+            {% for key, name in levels.items() %}<option value="{{ key }}"{% if key == level %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="telemetry-event">Event</label>
+          <select id="telemetry-event" name="event">
+            <option value="">All events</option>
+            {% for name in event_names %}<option value="{{ name }}"{% if name == event_filter %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="grow">
+          <label for="telemetry-q">Search text</label>
+          <input id="telemetry-q" type="search" name="q" value="{{ q }}" placeholder="Question, filename, error, SQL…">
+        </div>
+        <button type="submit">Apply</button>
+        {% if has_filters %}<a class="button" href="{{ url(team_id=0, q=none, level=none, event=none) }}">Reset</a>{% endif %}
+      </form>
+
+      <dl class="sheet metrics" aria-label="Cost and telemetry totals">
+        <div>
+          <dt>Total cost</dt>
+          <dd>{{ '$' ~ '%.4f'|format(costs.total) if costs.any else '-' }}</dd>
+          <span class="sub">Models + GPU ({{ windows[period][0]|lower }})</span>
+        </div>
+        <div>
+          <dt>Model cost</dt>
+          <dd>{{ '$' ~ '%.4f'|format(costs.model) if filters.model_cost is not none else '-' }}</dd>
+          <span class="sub">Chat ${{ '%.4f'|format(costs.chat) }} · Extract ${{ '%.4f'|format(costs.extract) }}</span>
+        </div>
+        <div>
+          <dt>GPU cost</dt>
+          <dd>{{ '$' ~ '%.4f'|format(costs.gpu_total) if costs.gpu_total > 0 else '-' }}</dd>
+          <span class="sub">Live <span id="gpu-live-spent">${{ '%.3f'|format(costs.gpu_live) }}</span> · Past ${{ '%.4f'|format(costs.gpu_history) }}</span>
+        </div>
+        <div>
+          <dt>Chat turns</dt>
+          <dd>{{ filters.chats }}</dd>
+          <span class="sub">{{ filters.failed_chats }} failed{% if filters.flagged_chats %} · {{ filters.flagged_chats }} flagged{% endif %}</span>
+        </div>
+        <div>
+          <dt>Requests &amp; issues</dt>
+          <dd>{{ filters.requests }}</dd>
+          <span class="sub">{{ filters.issues }} issues · {{ filters.job_errors }} job errors</span>
+        </div>
+      </dl>
+
+      {% if tab == 'chats' %}
+        <figure class="activity">
+          <figcaption><h2>Chat turns by {{ 'hour' if hourly else 'day' }}</h2><span class="soft">UTC, peak {{ peak if filters.chats else 0 }}</span></figcaption>
+          {% if filters.chats %}
+            <div class="bars" role="img" aria-label="Chat turns, {{ windows[period][0]|lower }}. {{ filters.chats }} turns total.">
+              {% for bucket, count in bars %}
+                <span style="height: {{ (100 * count / peak)|round(1) }}%" title="{{ bucket }} UTC, {{ count }} turns"></span>
+              {% endfor %}
+            </div>
+            <div class="ticks"><span>{{ bars[0][0] }}</span><span>{{ bars[(bars|length // 2)][0] }}</span><span>{{ bars[-1][0] }}</span></div>
+          {% else %}
+            <p class="soft">No chat turns in this window.</p>
+          {% endif %}
+        </figure>
+      {% endif %}
+    {% endif %}
+
+    {% if focused %}
+      {% if not events %}
+        <p class="empty">No events found for this trace.</p>
+      {% else %}
+        <section class="trace" aria-label="Trace events">
+          {% for event in events %}
+            <article class="level-{{ event.level }}{% if event.event == 'chat.answer' %} kind-answer{% elif event.event == 'chat.started' %} kind-started{% endif %}">
+              <div class="event-label">
+                {% if event.delta_s is defined %}<span class="delta">+{{ '%.2f'|format(event.delta_s) }}s</span>{% endif %}
+                {{ timestamp(event) }}
+                <h2>{{ label(event) }}</h2>
+                {% if event.tool %}<span class="pill tool">{{ event.tool }}</span>{% endif %}
+                {{ status(event) }}
+                {% if event.elapsed_ms is defined and event.elapsed_ms is not none %}<span class="soft number">{{ event.elapsed_ms }} ms</span>{% endif %}
+                {% if event.seconds is defined and event.seconds is not none %}<span class="soft number">{{ event.seconds }} s</span>{% endif %}
+              </div>
+
+              <div class="card-body">
+                {% if event.event == 'chat.started' %}
+                  <p class="question-text">{{ event.question }}</p>
+                  <div class="kv">
+                    <span>Model: <strong>{{ event.model }}</strong></span>
+                    {% if event.history %}<span>History: <strong>{{ event.history|length }} turns</strong></span>{% endif %}
+                    <span>Actor: <strong>{{ user_names.get(event.user_id, 'User ' ~ event.user_id) if event.user_id else 'Unknown' }}</strong> ({{ team_names.get(event.team_id, 'Team ' ~ event.team_id) if event.team_id else 'Service' }})</span>
+                  </div>
+                {% elif event.event == 'chat.step' %}
+                  <div class="kv">
+                    {% if event.summary %}<span>Summary: <strong>{{ event.summary }}</strong></span>{% endif %}
+                    {% if event.failed %}<span class="pill error">Tool failed</span>{% endif %}
+                  </div>
+                  {% if event.args %}
+                    {% if event.args.query is defined %}
+                      <pre>{{ event.args.query }}</pre>
+                    {% else %}
+                      <pre>{{ event.args|tojson(indent=2) }}</pre>
+                    {% endif %}
+                  {% endif %}
+                  {% if event.result %}
+                    <details{% if event.failed %} open{% endif %}><summary>Tool output</summary><pre>{{ event.result }}</pre></details>
+                  {% endif %}
+                {% elif event.event in ('chat.model_finished', 'extract.model_finished') %}
+                  <div class="kv">
+                    {% if event.model %}<span>Model: <strong>{{ event.model }}</strong></span>{% endif %}
+                    {% if event.provider %}<span>Provider: <strong>{{ event.provider }}</strong></span>{% endif %}
+                    {% if event.finish_reason %}<span>Finish: <strong>{{ event.finish_reason }}</strong></span>{% endif %}
+                    {% if event.tokens %}
+                      <span>Tokens: <strong>{{ event.tokens.prompt or 0 }} in / {{ event.tokens.completion or 0 }} out{% if event.tokens.reasoning %} ({{ event.tokens.reasoning }} reasoning){% endif %}</strong></span>
+                    {% endif %}
+                    {% if event.cost is defined and event.cost is not none %}<span>Cost: <strong>${{ '%.5f'|format(event.cost) }}</strong></span>{% endif %}
+                  </div>
+                  {% if event.reasoning_preview %}
+                    <details><summary>Reasoning preview</summary><pre>{{ event.reasoning_preview }}</pre></details>
+                  {% endif %}
+                {% elif event.event == 'chat.answer' %}
+                  <p class="answer-text">{{ event.text }}</p>
+                  <div class="kv">
+                    {% if event.tokens %}<span>Tokens: <strong>{{ event.tokens.prompt or 0 }} in / {{ event.tokens.completion or 0 }} out</strong></span>{% endif %}
+                    {% if event.cost is defined and event.cost is not none %}<span>Cost: <strong>${{ '%.5f'|format(event.cost) }}</strong></span>{% endif %}
+                    {% if event.cited_documents %}
+                      <span>Cited docs: {% for d in event.cited_documents %}<a href="{{ trace_url(document_id=d) }}">Document {{ d }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>
+                    {% endif %}
+                  </div>
+                {% elif event.event == 'browser.chat_feedback' %}
+                  <p class="feedback-box">{{ event.message or 'Tester flagged this answer as wrong.' }}</p>
+                {% elif event.event == 'document.parsed' %}
+                  <div class="kv">
+                    <span>Kind: <strong>{{ event.kind }}</strong></span>
+                    <span>Method: <strong>{{ event.method }}</strong></span>
+                    <span>Elements: <strong>{{ event.elements }}</strong></span>
+                    {% if event.ocr_pages %}<span>OCR pages: <strong>{{ event.ocr_pages }}</strong></span>{% endif %}
+                    {% if event.children %}<span>Children: <strong>{{ event.children }}</strong></span>{% endif %}
+                  </div>
+                {% elif event.event == 'document.extracted' %}
+                  <div class="kv">
+                    <span>Type: <strong>{{ event.doc_type or 'unknown' }}</strong></span>
+                    <span>Records: <strong>{{ event.records }}</strong></span>
+                    {% if event.bank_lines %}<span>Bank lines: <strong>{{ event.bank_lines }}</strong></span>{% endif %}
+                    <span>Facts: <strong>{{ event.facts }}</strong></span>
+                    {% if event.truncated %}<span class="pill warning">Truncated</span>{% endif %}
+                  </div>
+                {% elif event.level == 'error' or event.error_type or event.event in ('chat.error', 'chat.model_error', 'job.error', 'job.crashed') %}
+                  {% set msg = event.text or event.message or event.reason %}
+                  {% if event.error_type or msg %}
+                    <p class="error-box">{% if event.error_type %}{{ event.error_type }}: {% endif %}{{ msg or '' }}</p>
+                  {% endif %}
+                {% else %}
+                  {% set text = event.question or event.text or event.message or event.result or event.reason or event.filename %}
+                  {% if text %}<pre>{{ text }}</pre>{% endif %}
+                {% endif %}
+
+                {% if event.stack %}<details open><summary>Stack trace</summary><pre>{{ event.stack }}</pre></details>{% endif %}
+                <details><summary>Event fields (JSON)</summary><pre>{{ event|tojson(indent=2) }}</pre></details>
+                {{ links(event) }}
+              </div>
+            </article>
+          {% endfor %}
+        </section>
+      {% endif %}
+
+    {% elif tab == 'people' %}
+      {% include "_admin_people.html" %}
+
+    {% elif tab == 'overview' %}
+      {% include "_admin_overview.html" %}
+
+    {% elif tab == 'visits' %}
+      {% include "_admin_visits.html" %}
+
+    {% elif tab == 'subscriptions' %}
+      {% include "_admin_subscriptions.html" %}
+
+    {% elif tab == 'email' %}
+      {% include "_admin_email.html" %}
+
+    {% elif tab == 'gpu' %}
+      <div class="section-title">
+        <h2>Active GPUs</h2>
+        <span class="soft">{% if gpu.active %}{{ gpu.active|length }} rented · ${{ '%.2f'|format(gpu.burn_rate) }}/h{% else %}No GPU rented right now{% endif %}</span>
+      </div>
+      {% if gpu.active %}
+        <div class="gpu-grid" data-gpu-live>
+          {% for box in gpu.active %}
+            <article class="gpu-card" data-box="{{ box.name }}" data-created-at="{{ box.created_at or '' }}" data-price="{{ box.price_per_hr }}">
+              <div class="gpu-card-head">
+                <div>
+                  <strong>{{ box.gpu }}</strong> <span class="pill tool">{{ box.engine }}</span>
+                  <div class="soft">{{ box.label }} · {{ box.provider }} {{ box.instance_id or '-' }}{% if box.auto %} · auto{% endif %}</div>
+                </div>
+                <span class="pill gpu-state">Connecting…</span>
+              </div>
+              <div class="kv">
+                <span>Rate: <strong>${{ '%.2f'|format(box.price_per_hr) }}/h</strong></span>
+                <span>Elapsed: <strong class="gpu-clock number">{{ box.elapsed }}</strong></span>
+                <span>Spent: <strong class="gpu-cost number">${{ '%.3f'|format(box.spent) }}</strong></span>
+                <a href="/gpu?box={{ box.name|urlencode }}">Full monitor</a>
+              </div>
+              <div class="gpu-meters">
+                <div class="meter-row">
+                  <span class="soft">GPU</span>
+                  <span class="meter-track"><span class="meter-fill gpu-util-fill"></span></span>
+                  <span class="number gpu-util">-</span>
+                </div>
+                <div class="meter-row">
+                  <span class="soft">VRAM</span>
+                  <span class="meter-track"><span class="meter-fill gpu-vram-fill"></span></span>
+                  <span class="number gpu-vram">-</span>
+                </div>
+                <div class="meter-row">
+                  <span class="soft">Power</span>
+                  <span class="meter-track"><span class="meter-fill gpu-power-fill"></span></span>
+                  <span class="number gpu-power">-</span>
+                </div>
+              </div>
+              <div class="gpu-facts">
+                <span>Temp <strong class="gpu-temp">-</strong></span>
+                <span>CPU <strong class="gpu-cpu">-</strong></span>
+                <span>RAM <strong class="gpu-mem">-</strong></span>
+                <span class="gpu-net">↓ - · ↑ -</span>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+        <script defer src="{{ gpu_js_path }}"></script>
+      {% else %}
+        <p class="empty">No GPU rented. {% if gpu.autoscale.enabled %}Automatic renting is on: one GPU per 150 pages waiting, each returned when idle.{% else %}GPU autoscaling is off.{% endif %}</p>
+      {% endif %}
+
+      <div class="panel">
+        <div class="kv">
+          <span>Autoscale: <span class="pill {{ 'live' if gpu.autoscale.enabled else '' }}">{{ 'On' if gpu.autoscale.enabled else 'Off' }}</span></span>
+          {% if gpu.autoscale.gpus %}<span>Types: <strong>{{ gpu.autoscale.gpus|join(', ') }}</strong></span>{% endif %}
+          {% if gpu.autoscale.tier %}<span>Tier: <strong>{{ gpu.autoscale.tier }}</strong></span>{% endif %}
+          {% if gpu.autoscale.engine %}<span>Engine: <strong>{{ gpu.autoscale.engine }}</strong></span>{% endif %}
+          {% if gpu.autoscale.max_price is not none %}<span>Cap: <strong>${{ '%.2f'|format(gpu.autoscale.max_price) }}/h</strong></span>{% endif %}
+          {% if gpu.autoscale.idle_minutes is not none %}<span>Idle timeout: <strong>{{ gpu.autoscale.idle_minutes }} min</strong></span>{% endif %}
+        </div>
+      </div>
+
+      <div class="section-title">
+        <h2>Past GPU / OCR runs ({{ windows[period][0]|lower }})</h2>
+        <span class="soft">{{ gpu.runs|length }} runs</span>
+      </div>
+      {% if gpu.runs %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th>When (UTC)</th><th>GPU &amp; Engine</th><th>Pages</th><th>Duration</th><th>Rate</th><th>Est. cost</th></tr></thead>
+            <tbody>
+              {% for r in gpu.runs %}
+                <tr>
+                  <td><time>{{ r.ran_at.strftime('%m-%d %H:%M') if r.ran_at else '-' }}</time></td>
+                  <td><strong>{{ r.gpu or '-' }}</strong> <span class="pill tool">{{ r.engine }}</span> <span class="soft">{{ r.provider or '' }}</span></td>
+                  <td class="number">{{ r.pages }}{% if r.ppm %} <span class="soft">({{ '%.1f'|format(r.ppm) }}/min)</span>{% endif %}</td>
+                  <td class="number">{{ '%.1f'|format(r.seconds) }}s{% if r.cold_start_s %} <span class="soft">+{{ '%.0f'|format(r.cold_start_s) }}s cold</span>{% endif %}</td>
+                  <td class="number">{{ '$' ~ '%.2f'|format(r.price_per_hr) ~ '/h' if r.price_per_hr is not none else '-' }}</td>
+                  <td class="number">${{ '%.4f'|format(r.cost) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty">No recorded OCR benchmark runs in this window.</p>
+      {% endif %}
+
+      <div class="section-title">
+        <h2>GPU &amp; OCR events</h2>
+        <span class="soft">{{ total }} matching</span>
+      </div>
+      {% if not events %}
+        <p class="empty">No GPU or OCR events in this window.</p>
+      {% else %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th>Time (UTC)</th><th>Event</th><th>Details</th><th>Inspect</th></tr></thead>
+            <tbody>
+              {% for event in events %}
+                <tr>
+                  <td>{{ timestamp(event) }}</td>
+                  <td><strong>{{ label(event) }}</strong> {{ status(event) }}</td>
+                  <td class="activity-cell">
+                    {% set text = event.message or event.outcome or event.reason %}
+                    {% if text %}<p class="subject">{{ text|truncate(200, true) }}</p>{% endif %}
+                    <div class="meta-row">
+                      {% if event.gpu %}<span>{{ event.gpu }}</span>{% endif %}
+                      {% if event.engine %}<span>{{ event.engine }}</span>{% endif %}
+                      {% if event.instance_id %}<span>instance {{ event.instance_id }}</span>{% endif %}
+                      {% if event.hours is defined and event.hours is not none %}<span>{{ '%.2f'|format(event.hours) }}h</span>{% endif %}
+                      {% if event.cost is defined and event.cost is not none %}<span class="number">${{ '%.4f'|format(event.cost) }}</span>{% endif %}
+                    </div>
+                  </td>
+                  <td>{{ links(event) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+    {% elif tab == 'jobs' %}
+      {% if jobs_data %}
+        <div class="section-title">
+          <h2>Current jobs (running &amp; queued)</h2>
+          <span class="soft">{{ jobs_data.current|length }} active</span>
+        </div>
+        {% if jobs_data.current %}
+          <div class="scroller">
+            <table>
+              <thead><tr><th>Job</th><th>Stage</th><th>Status</th><th>Document</th><th>Team</th><th>Attempts</th><th>Updated (UTC)</th><th>Inspect</th></tr></thead>
+              <tbody>
+                {% for j in jobs_data.current %}
+                  <tr>
+                    <td class="mono">#{{ j.id }}</td>
+                    <td><span class="pill tool">{{ j.stage }}</span></td>
+                    <td><span class="pill {{ 'live' if j.status == 'running' else 'warning' }}">{{ j.status }}</span></td>
+                    <td>{{ j.filename or ('Document ' ~ j.document_id) }}</td>
+                    <td>{{ j.team_name or ('Team ' ~ j.team_id) }}</td>
+                    <td class="number">{{ j.attempts }}</td>
+                    <td><time>{{ j.updated_at.strftime('%m-%d %H:%M:%S') if j.updated_at else '-' }}</time></td>
+                    <td><div class="links"><a href="{{ trace_url(job_id=j.id) }}">Job {{ j.id }}</a><a href="{{ trace_url(document_id=j.document_id) }}">Doc {{ j.document_id }}</a></div></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="empty">No running or queued jobs right now.</p>
+        {% endif %}
+
+        <div class="section-title">
+          <h2>Past jobs (completed &amp; failed)</h2>
+          <span class="soft">Latest {{ jobs_data.past|length }}</span>
+        </div>
+        {% if jobs_data.past %}
+          <div class="scroller">
+            <table>
+              <thead><tr><th>Job</th><th>Stage</th><th>Status</th><th>Document &amp; error</th><th>Team</th><th>Attempts</th><th>Updated (UTC)</th><th>Inspect</th></tr></thead>
+              <tbody>
+                {% for j in jobs_data.past %}
+                  <tr>
+                    <td class="mono">#{{ j.id }}</td>
+                    <td><span class="pill tool">{{ j.stage }}</span></td>
+                    <td><span class="pill {{ 'live' if j.status == 'done' else 'error' }}">{{ j.status }}</span></td>
+                    <td class="activity-cell">
+                      <strong>{{ j.filename or ('Document ' ~ j.document_id) }}</strong>
+                      {% if j.error %}<p class="preview" style="color:var(--red)">{{ j.error|truncate(180, true) }}</p>{% endif %}
+                    </td>
+                    <td>{{ j.team_name or ('Team ' ~ j.team_id) }}</td>
+                    <td class="number">{{ j.attempts }}</td>
+                    <td><time>{{ j.updated_at.strftime('%m-%d %H:%M:%S') if j.updated_at else '-' }}</time></td>
+                    <td><div class="links"><a href="{{ trace_url(job_id=j.id) }}">Job {{ j.id }}</a><a href="{{ trace_url(document_id=j.document_id) }}">Doc {{ j.document_id }}</a></div></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="empty">No completed or failed jobs match these filters.</p>
+        {% endif %}
+      {% endif %}
+
+      <div class="section-title">
+        <h2>Pipeline telemetry logs</h2>
+        <span class="soft">{{ total }} matching</span>
+      </div>
+      {% if not events %}
+        <p class="empty">{{ 'No pipeline events match these filters.' if enabled or filters.events else 'Capture is off (DEMO_TELEMETRY=off). Unset DEMO_TELEMETRY or set DEMO_TELEMETRY=on to resume.' }}</p>
+      {% else %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th>Time (UTC)</th><th>Activity</th><th>Actor</th><th>Inspect</th></tr></thead>
+            <tbody>
+              {% for event in events %}
+                <tr>
+                  <td>{{ timestamp(event) }}</td>
+                  <td class="activity-cell">
+                    <strong>{{ label(event) }}</strong> {{ status(event) }}
+                    {% set text = event.filename or event.message or event.reason %}
+                    {% if text is string and text %}<p class="subject">{{ text|truncate(210, true) }}</p>{% endif %}
+                    <div class="meta-row">
+                      {% if event.stage %}<span>{{ event.stage }}{% if event.attempt %} · attempt {{ event.attempt }}{% endif %}</span>{% endif %}
+                      {% if event.elapsed_ms is defined and event.elapsed_ms is not none %}<span class="number">{{ event.elapsed_ms }} ms</span>{% endif %}
+                      {% if event.kind and event.event == 'document.parsed' %}<span>{{ event.kind }} · {{ event.elements }} elements{% if event.ocr_pages %} · {{ event.ocr_pages }} OCR{% endif %}</span>{% endif %}
+                      {% if event.event == 'document.extracted' %}<span>{{ event.doc_type or 'other' }} · {{ event.records }} rec{% if event.truncated %} · truncated{% endif %}</span>{% endif %}
+                    </div>
+                  </td>
+                  <td>{{ actor(event) }}</td>
+                  <td>{{ links(event) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+    {% elif tab == 'requests' %}
+      {% if not events %}
+        <p class="empty">{{ 'No requests match these filters.' if enabled or filters.events else 'Capture is off (DEMO_TELEMETRY=off). Unset DEMO_TELEMETRY or set DEMO_TELEMETRY=on to resume.' }}</p>
+      {% else %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th>Time (UTC)</th><th>Request</th><th>Status</th><th>Latency</th><th>Actor</th><th>Inspect</th></tr></thead>
+            <tbody>
+              {% for event in events %}
+                <tr>
+                  <td>{{ timestamp(event) }}</td>
+                  <td class="activity-cell">
+                    <strong class="mono">{% if event.method %}{{ event.method }} {% endif %}{{ event.route or label(event) }}</strong>
+                    {% if event.reason or event.message %}<p class="preview">{{ (event.reason or event.message)|truncate(180, true) }}</p>{% endif %}
+                    <div class="meta-row">
+                      {% if event.disconnected %}<span class="pill warning">Disconnected</span>{% endif %}
+                      {% if event.cancelled %}<span class="pill warning">Cancelled</span>{% endif %}
+                      {% if event.event != 'http.request' %}<span>{{ event.event }}</span>{% endif %}
+                    </div>
+                  </td>
+                  <td>{{ status(event) }}</td>
+                  <td class="number">{{ event.elapsed_ms ~ ' ms' if event.elapsed_ms is defined and event.elapsed_ms is not none else '-' }}</td>
+                  <td>{{ actor(event) }}</td>
+                  <td>{{ links(event) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+    {% else %}
+      {% if not events %}
+        <p class="empty">{{ 'No events match these filters.' if enabled or filters.events else 'Capture is off (DEMO_TELEMETRY=off). Unset DEMO_TELEMETRY or set DEMO_TELEMETRY=on to resume.' }}</p>
+      {% else %}
+        <div class="scroller">
+          <table>
+            <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Activity</th><th scope="col">Actor</th><th scope="col">Inspect</th></tr></thead>
+            <tbody>
+              {% for event in events %}
+                <tr>
+                  <td>{{ timestamp(event) }}</td>
+                  <td class="activity-cell">
+                    <strong>{{ label(event) }}</strong> {{ status(event) }}
+                    {% set text = event.question or event.filename or event.text or event.message or event.reason or event.summary or (event.details or {}).get('question') %}
+                    {% if text is string and text %}<p class="subject">{{ text|truncate(210, true) }}</p>{% endif %}
+                    {% if event.answer_preview %}<p class="preview">{{ event.answer_preview|truncate(160, true) }}</p>{% endif %}
+                    <div class="meta-row">
+                      {% if tab == 'logs' %}<span class="mono">{{ event.event }}</span>{% endif %}
+                      {% if event.model %}<span>{{ event.model }}</span>{% endif %}
+                      {% if event.stage %}<span>{{ event.stage }}{% if event.attempt %} · attempt {{ event.attempt }}{% endif %}</span>{% endif %}
+                      {% if event.seconds is defined and event.seconds is not none %}<span class="number">{{ event.seconds }}s</span>{% endif %}
+                      {% if event.tool_calls %}<span class="number">{{ event.tool_calls }} {{ 'tool' if event.tool_calls == 1 else 'tools' }}</span>{% endif %}
+                      {% if event.cost is defined and event.cost is not none %}<span class="number">${{ '%.4f'|format(event.cost) }}</span>{% endif %}
+                      {% if event.elapsed_ms is defined and event.elapsed_ms is not none and event.seconds is not defined %}<span class="number">{{ event.elapsed_ms }} ms</span>{% endif %}
+                      {% if event.kind and event.event == 'document.parsed' %}<span>{{ event.kind }} · {{ event.elements }} elements{% if event.ocr_pages %} · {{ event.ocr_pages }} OCR{% endif %}</span>{% endif %}
+                      {% if event.event == 'document.extracted' %}<span>{{ event.doc_type or 'other' }} · {{ event.records }} rec{% if event.truncated %} · truncated{% endif %}</span>{% endif %}
+                    </div>
+                  </td>
+                  <td>{{ actor(event) }}</td>
+                  <td>{{ links(event) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    {% endif %}
+
+    {% if focused or tab not in ('overview', 'people') %}
+    <div class="footer">
+      {% if focused %}
+        {% if after_id %}<a class="button" href="{{ url(after_id=none) }}">Back to start</a>{% endif %}
+        {% if next_after_id %}<a class="button" href="{{ url(after_id=next_after_id) }}">Later events</a>{% endif %}
+        <span class="soft">Chronological · {{ total }} matching events</span>
+      {% else %}
+        {% if before_id %}<a class="button" href="{{ url() }}">Back to newest</a>{% endif %}
+        {% if next_before_id %}<a class="button" href="{{ url(before_id=next_before_id) }}">Older events</a>{% endif %}
+        <span class="soft">Newest first · {{ total }} matching events</span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>
