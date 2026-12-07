@@ -37,7 +37,7 @@ def openrouter_ready() -> bool:
 def process_extract_job(conn: Connection, job: dict, complete: Callable[[dict], dict] | None = None) -> None:
     if complete is None:
         if not openrouter_ready():
-            raise RuntimeError("LLM_API_KEY (or OPENROUTER_API_KEY) is not set in .env; the document waits for it")
+            raise RuntimeError(f"{llm_cfg.not_ready_reason()} The document waits for it.")
         complete = openrouter_complete()
     document_id = job["document_id"]
     model = llm_cfg.extract_model()

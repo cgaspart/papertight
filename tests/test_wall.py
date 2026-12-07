@@ -220,11 +220,15 @@ def test_the_shared_app_password_is_only_set_when_one_is_given_or_none_exists(mo
 def test_a_served_app_refuses_to_start_on_the_default_passwords(monkeypatch):
     from classeur import db
     monkeypatch.setenv("DATABASE_URL", "postgresql://classeur:classeur@db:5432/classeur")
+    monkeypatch.delenv("DATABASE_ADMIN_URL", raising=False)
     monkeypatch.delenv("APP_DB_PASSWORD", raising=False)
     monkeypatch.delenv("AGENT_DB_PASSWORD", raising=False)
     monkeypatch.delenv("PUBLIC_HOSTS", raising=False)
     db.refuse_default_secrets()  # on localhost the defaults are fine
     monkeypatch.setenv("PUBLIC_HOSTS", "classeur.example.com")
+    with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
+        db.refuse_default_secrets()
+    monkeypatch.setenv("DATABASE_ADMIN_URL", "postgresql://classeur:super%20private@db:5432/classeur")
     with pytest.raises(RuntimeError, match="APP_DB_PASSWORD"):
         db.refuse_default_secrets()
     monkeypatch.setenv("APP_DB_PASSWORD", "long and private")

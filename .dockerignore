@@ -7,7 +7,6 @@
 *.local
 data
 docs
-tests
 reports
 research_notes
 web/node_modules

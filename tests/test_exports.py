@@ -525,7 +525,7 @@ def test_suggestions_across_companies_foreign_cards_and_fees(conn, data_dir):
     conn.execute("update records set own_entity = %s where id = any(%s)", [company, [vast, pulse]])
     statement = _doc(conn, "statement.pdf")
     lines = [_line(conn, -3910.80, "2026-10-01", "ПОС плащане 3910.80 EUR AIRBNB * Н MRA8N5TYM 318", doc=statement),
-             _line(conn, -22.95, "2026-11-25", "ПОС плащане 25.00 USD RD29HVLS VAST.AI*", doc=statement),
+             _line(conn, -22.95, "2026-11-25", "ПОС плащане 25.00 USD AB12CDEF VAST.AI*", doc=statement),
              _line(conn, -0.95, "2026-09-14", "SAS CLOUDHOST ТАКСА ЗА ПРЕВОД", doc=statement)]
     conn.execute("update records set own_entity = %s where id = any(%s)", [company, lines])
     _bill(conn, _entity(conn, "OVH"), 10, "2026-10-05")  # something to list in these dates

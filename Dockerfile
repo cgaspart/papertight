@@ -12,9 +12,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ENV PYTHONPATH=/app:/opengpu PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
+# INSTALL_DEV=1 (set by docker-compose.dev.yml) adds pytest and the dev tools' extras.
+ARG INSTALL_DEV=0
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
-    && pip install --no-cache-dir -r requirements.txt
+    && pip install --no-cache-dir -r requirements.txt \
+    && if [ "$INSTALL_DEV" = "1" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi
 COPY vendor/opengpu /opengpu/opengpu
 COPY . .
 COPY --from=web /web/dist /app/web/dist

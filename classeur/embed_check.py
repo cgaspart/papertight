@@ -115,7 +115,10 @@ def embed_server(base_url: str, texts: list[str], *, batch_size: int | None = No
 
 def embed_reference(texts: list[str], revision: str | None) -> list[list[float]]:
     import torch
-    from sentence_transformers import SentenceTransformer
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        raise SystemExit("The reference embedding needs sentence-transformers: pip install sentence-transformers") from None
 
     model = SentenceTransformer(MODEL, revision=revision, device="cpu", model_kwargs={"dtype": torch.float32})
     return model.encode(texts, convert_to_numpy=True).tolist()

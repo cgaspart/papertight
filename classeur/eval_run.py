@@ -6,7 +6,6 @@ also scored memory B (Graphiti), removed after it; its rows keep memory 'b'.
 """
 import argparse
 import asyncio
-import os
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import date
@@ -36,7 +35,10 @@ Ask = Callable[[dict, str], Awaitable[list[dict]]]
 def check_key(path: str, doc: str | None = None) -> tuple[list[dict], str]:
     doc = doc or rules_for(path)["doc"]
     sha = fingerprint(path)
-    if sha != committed_fingerprint(doc):
+    committed = committed_fingerprint(doc)
+    if committed is None:  # e.g. a fresh clone: the benchmark key docs hold private data and are not published
+        print(f"No fingerprint committed in {doc}: the key's date is not checked.", file=sys.stderr)
+    elif sha != committed:
         raise SystemExit(f"{path} doesn't match the fingerprint committed in {doc}: the key changed after its commit.")
     return load_key(path), sha
 
@@ -172,12 +174,16 @@ async def run(conn: Connection, *, key: list[dict], run_name: str, passes: int, 
 async def _run_live(conn: Connection, key: list[dict], sha: str, a: argparse.Namespace) -> int:
     from openai import AsyncOpenAI
 
-    from classeur.agent import OPENROUTER_URL, answer
+    from classeur import llm as llm_cfg
+    from classeur.agent import answer
     from classeur.db import connect
 
     preflight(conn)
     # The SDK's own retries are off: the run retries transport failures itself and counts them.
-    llm = AsyncOpenAI(base_url=OPENROUTER_URL, api_key=os.environ["OPENROUTER_API_KEY"], max_retries=0)
+    # The configured endpoint, as the product uses it: request_kwargs decides routing (zero data retention) from it.
+    if not llm_cfg.ready():
+        raise SystemExit(llm_cfg.not_ready_reason())
+    llm = AsyncOpenAI(base_url=llm_cfg.base_url(), api_key=llm_cfg.auth_header_key(), max_retries=0)
 
     async def ask(entry: dict, model: str) -> list[dict]:
         qconn = await asyncio.to_thread(connect, team=1)  # each question as the product asks it: the app's login

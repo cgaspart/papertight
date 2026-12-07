@@ -15,3 +15,15 @@
 - Replaced third-party non-OSI UI components with clean in-house AGPL-3.0 components.
 - Defaulted telemetry to off (`DEMO_TELEMETRY=off`, `TELEMETRY_FULL_TEAMS=""`) and expanded credential scrubbing.
 - Hardened Google OAuth sign-up linking, static HTML serving, XLSX sandbox ZIP/formula validation, OAuth SSRF/scope checks, DKIM domain binding, and Postgres sandbox privileges.
+- `OPENROUTER_API_KEY` is only ever sent to OpenRouter; other endpoints use `LLM_API_KEY`.
+- `LLM_PROVIDER_JSON` is merged over the default routing, so zero data retention stays on unless overridden explicitly.
+- Each Compose service receives only the variables it uses (no blanket `env_file`), so secrets never reach the public mail service or the parsing workers.
+- `FORWARDED_ALLOW_IPS` trusts the Docker bridge range by default, so per-IP limits see real client addresses behind a host proxy.
+- The app refuses to start on the default Postgres superuser password once `PUBLIC_HOSTS` is set.
+
+### Fixed
+- Off OpenRouter, chat and extraction wait for `CHAT_MODEL` instead of sending OpenRouter model ids to the endpoint.
+- `APP_URL` now drives invite, password reset, Google redirect and OAuth issuer URLs.
+- SMTP mail carries `Date` and `Message-ID` headers.
+- The image ships the tests (the demo seeder runs with plain Compose), and the development overlay installs pytest.
+- Python dependencies are pinned.

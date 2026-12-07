@@ -165,7 +165,7 @@ def cmd_down(*, destroy, name: str | None = None) -> None:
 def _key(name: str) -> str:
     key = os.environ.get(name)
     if not key:
-        raise SystemExit(f"{name} is not set (it comes from ../openGPU/.env)")
+        raise SystemExit(f"{name} is not set (set it in .env)")
     return key
 
 
@@ -184,8 +184,8 @@ def find_offers(gpu: str, tier: str, recipe: Recipe) -> list:
 
 def create(offer_id: str, recipe: Recipe, bid: float | None, *, sleep=time.sleep) -> str:
     if not Path(RENTAL_KEY).is_file():  # else SSH fails on every host once it is paid for
-        raise SystemExit(f"No SSH key for rentals at {RENTAL_KEY}: make ~/.ssh/classeur_rental on your Mac and "
-                         "register its .pub on Vast (see docker-compose.yml)")
+        raise SystemExit(f"No SSH key for rentals at {RENTAL_KEY}: make a dedicated key pair (e.g. "
+                         "ssh-keygen -t ed25519 -f rental_key), register its .pub on Vast and set RENTAL_SSH_KEY in .env")
     provider, name = offer_id.split(":", 1)
     if provider == "vast":
         key, label = _key("VAST_API_KEY"), f"classeur-{secrets.token_hex(4)}"

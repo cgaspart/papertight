@@ -10,7 +10,7 @@ What the React app in `web/` calls. Every example below is a real response, take
   `POST /api/login/app`, `POST /api/logout`, `POST /api/waitlist` and the two `/api/invite/{token}` routes are open; `POST /api/telemetry/browser`
   also accepts signed-out client-side error reports (while chat feedback and preview events require a session). Other app routes require a valid
   session and answer **401** `{"detail": "Not signed in"}` when it is missing. `POST /api/admin/telemetry/query`
-  uses a separate HTTPS bearer credential described in [Demo telemetry](demo-telemetry.md).
+  uses a separate HTTPS bearer credential described in [Admin telemetry](demo-telemetry.md).
 - **Teams.** The server sets the signed-in person's team on its database connection, and the database shows that
   connection only that team's rows. Another team's document, entity, proposal or correction answers **404**, exactly
   like one that does not exist; lists hold only your team's rows.
@@ -655,7 +655,7 @@ Tests: `tests/test_chat_page.py`.
 `question` is 1 to 4,000 characters. `history` is the earlier turns of this conversation. The server uses the last 10.
 `model` is optional and defaults to `default_model`. An optional `conversation_id` UUID groups turns in demo
 telemetry. With capture enabled, the response includes `X-Request-ID` and the accepted question, history, and
-events are available to administrators. [Demo telemetry](demo-telemetry.md)
+events are available to administrators. [Admin telemetry](demo-telemetry.md)
 
 ```
 422 {"detail": "a question is 1 to 4,000 characters"}

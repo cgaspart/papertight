@@ -64,7 +64,7 @@ class _FakeReconciliationConn:
              "label": "POS 61.92 EUR Hetzner Online GmbH", "amount_gross": Decimal("-61.92"), "currency": "EUR",
              "own_entity": 1, "filename": "statement-nov.pdf"},
             {"id": 303, "document_id": 4, "occurred_at": date(2026, 11, 4),
-             "label": "POS 19.95 USD EIQ2NTQL WWW.TWILIO.COM DUBLIN", "amount_gross": Decimal("-17.85"),
+             "label": "POS 19.95 USD GH78JKLM WWW.TWILIO.COM DUBLIN", "amount_gross": Decimal("-17.85"),
              "currency": "EUR", "own_entity": 1, "filename": "statement-nov.pdf"},
             {"id": 304, "document_id": 4, "occurred_at": date(2026, 11, 2),
              "label": "МЕСЕЧНА ТАКСА РС", "amount_gross": Decimal("-16.00"), "currency": "EUR",
@@ -83,7 +83,7 @@ class _FakeReconciliationConn:
              "bank_amount": Decimal("-61.92"), "bank_currency": "EUR", "bank_allocated": Decimal("61.92"),
              "invoice_amount": Decimal("61.92"), "invoice_currency": "EUR"},
             {"invoice_id": 202, "bank_line_id": 303, "document_id": 4, "confirmation_id": None,
-             "label": "POS 19.95 USD EIQ2NTQL WWW.TWILIO.COM DUBLIN", "occurred_at": date(2026, 11, 4),
+             "label": "POS 19.95 USD GH78JKLM WWW.TWILIO.COM DUBLIN", "occurred_at": date(2026, 11, 4),
              "bank_amount": Decimal("-17.85"), "bank_currency": "EUR", "bank_allocated": Decimal("17.85"),
              "invoice_amount": Decimal("19.95"), "invoice_currency": "USD"},
         ]
@@ -323,7 +323,7 @@ def test_monthly_accounting_packet_reconciles_end_to_end(conn, data_dir):
             {"date": "2026-11-05", "amount": 5000.0, "currency": "EUR", "label": "VIR CLIENT ALPHA S-01", "ref": None},
             {"date": "2026-11-03", "amount": -61.92, "currency": "EUR", "label": "POS 61.92 EUR Hetzner Online GmbH", "ref": None},
             {"date": "2026-11-04", "amount": -17.85, "currency": "EUR",
-             "label": "POS 19.95 USD EIQ2NTQL WWW.TWILIO.COM DUBLIN", "ref": None},
+             "label": "POS 19.95 USD GH78JKLM WWW.TWILIO.COM DUBLIN", "ref": None},
             {"date": "2026-11-02", "amount": -16.0, "currency": "EUR", "label": "МЕСЕЧНА ТАКСА РС", "ref": None},
         ],
     })

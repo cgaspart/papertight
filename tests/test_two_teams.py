@@ -33,6 +33,7 @@ TEAM_ROUTES = {
     ("GET", "/api/entities"), ("GET", "/api/entities/{entity_id}"), ("DELETE", "/api/entities/{entity_id}"),
     ("GET", "/api/records/{invoice_id}/payments"), ("GET", "/api/records/{invoice_id}/payment-candidates"),
     ("POST", "/api/records/{invoice_id}/payments"), ("DELETE", "/api/records/{invoice_id}/payments/{confirmation_id}"),
+    ("POST", "/api/payments/suggestions/dismiss"),
     ("POST", "/api/chat"),
     ("GET", "/api/corrections"), ("POST", "/api/corrections/proposals/{proposal_id}/apply"),
     ("POST", "/api/corrections/proposals/{proposal_id}/dismiss"), ("POST", "/api/corrections/{correction_id}/undo"),
@@ -79,6 +80,13 @@ def test_payment_routes_require_an_invoice_in_the_callers_team(one, client, clie
     assert client2.get(path + "/payment-candidates").status_code == 404
     assert client2.post(path + "/payments", json={"bank_line_id": 1, "amount": "1.00"}).status_code == 404
     assert client2.delete(path + "/payments/1").status_code == 404
+
+
+def test_a_dismissed_payment_suggestion_stays_in_the_callers_team(client, client2, conn, admin):
+    assert client2.post("/api/payments/suggestions/dismiss", json={"key": "pay:team-two"}).status_code == 200
+    assert conn.execute("select 1 from dismissals where fact_key = 'pay:team-two'").fetchone() is None
+    rows = admin.execute("select team_id from dismissals where fact_key = 'pay:team-two'").fetchall()
+    assert [r["team_id"] for r in rows] == [2]
 
 
 def test_the_session_is_each_persons_own(client, client2):

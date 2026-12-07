@@ -270,11 +270,11 @@ def test_statement_issues_catch_shifted_and_merged_rows_without_false_positives(
         "fields": {"opening_balance": 1000.0, "closing_balance": 800.0},
         "bank_lines": [
             {"date": "2026-11-16", "amount": -0.95, "currency": "EUR",
-             "label": "КМР РЕФ. 930417949 ТАКСА ЗА ПРЕВОД Транзакция с Карли. ПОС плащане 90.00 EUR EDXBFXTP ANTHROPIC* CLAUDE SUB 16.11.2026"},
+             "label": "КМР РЕФ. 930417949 ТАКСА ЗА ПРЕВОД Транзакция с карта. ПОС плащане 90.00 EUR EDXBFXTP ANTHROPIC* CLAUDE SUB 16.11.2026"},
             {"date": "2026-11-16", "amount": -90.0, "currency": "EUR",
-             "label": "Транзакция с Карли. ПОС плащане 25.00 USD RD29HVLS VAST.AI* MQ5QSI6 VAST.AI 21.11.2026"},
+             "label": "Транзакция с карта. ПОС плащане 25.00 USD AB12CDEF VAST.AI* XY34ZW9 VAST.AI 21.11.2026"},
             {"date": "2026-11-21", "amount": -22.82, "currency": "EUR",
-             "label": "Транзакция с Карли. ПОС плащане 25.00 USD RD29HVLS VAST.AI* MQ5QSI6 VAST.AI 21.11.2026"},
+             "label": "Транзакция с карта. ПОС плащане 25.00 USD AB12CDEF VAST.AI* XY34ZW9 VAST.AI 21.11.2026"},
         ],
     }
     issues = _statement_issues(corrupted)
@@ -304,9 +304,9 @@ def test_a_shifted_statement_retries_with_medium_reasoning_and_feedback(conn):
             "parties": [], "amounts": None, "fields": {}, "facts": [], "links": []}
     bad = base | {"bank_lines": [
         {"date": "2026-11-16", "amount": -90.0, "currency": "EUR",
-         "label": "POS 25.00 USD RD29HVLS VAST.AI* MQ5QSI6 VAST.AI 21.11.2026", "ref": None},
+         "label": "POS 25.00 USD AB12CDEF VAST.AI* XY34ZW9 VAST.AI 21.11.2026", "ref": None},
         {"date": "2026-11-21", "amount": -22.82, "currency": "EUR",
-         "label": "POS 25.00 USD RD29HVLS VAST.AI* MQ5QSI6 VAST.AI 21.11.2026", "ref": None},
+         "label": "POS 25.00 USD AB12CDEF VAST.AI* XY34ZW9 VAST.AI 21.11.2026", "ref": None},
     ]}
     fixed = base | {"bank_lines": [
         {"date": "2026-11-16", "amount": -90.0, "currency": "EUR", "label": "POS 90.00 EUR ANTHROPIC 16.11.2026", "ref": None},

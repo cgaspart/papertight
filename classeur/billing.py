@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from classeur import telemetry
 from classeur.readers.mail import mail_in_domain, mail_in_team
 
-# Single source of truth for plan allowances (docs/superpowers/specs/2026-11-26-pricing-design.md).
+# Single source of truth for plan allowances (only enforced with BILLING_ENABLED=on).
 PLANS: dict[str, dict[str, Any]] = {
     "free": {"documents_per_month": 30, "questions_per_month": 30, "storage_gb": 1, "archive_free": 0, "mail_in": False},
     "essential": {"documents_per_month": 300, "questions_per_month": 300, "storage_gb": 5, "archive_free": 1000, "mail_in": True},

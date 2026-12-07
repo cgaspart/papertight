@@ -11,7 +11,7 @@ from classeur.gpu.session import Session
 from classeur.store import data_dir
 
 # The containers that rent and reach GPUs also open untrusted files, so they never get your SSH agent: rentals sign in
-# with a key made only for them, ~/.ssh/classeur_rental on the Mac, registered on Vast (docker-compose.yml mounts it).
+# with a key made only for them (RENTAL_SSH_KEY in .env), registered on Vast (docker-compose.yml mounts it).
 RENTAL_KEY = "/run/secrets/rental_key"
 LOCAL_PORT = 18080  # the first GPU's tunnel; each further GPU takes the next free port
 _tunnels: dict[tuple[str, int], tuple[int, subprocess.Popen]] = {}  # (instance id, remote port) → (local port, ssh)

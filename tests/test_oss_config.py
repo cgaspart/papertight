@@ -53,6 +53,55 @@ def test_llm_defaults_and_non_openrouter_endpoint(monkeypatch):
     assert llm.reasoning_default() is True
 
 
+def test_openrouter_key_is_never_sent_to_another_endpoint(monkeypatch):
+    for var in ("LLM_BASE_URL", "LLM_API_KEY", "CHAT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
+    assert llm.api_key() == "sk-or-secret" and llm.ready() is True
+
+    monkeypatch.setenv("LLM_BASE_URL", "http://vllm.internal:8000/v1")
+    monkeypatch.setenv("CHAT_MODEL", "qwen3:14b")
+    assert llm.api_key() == "" and llm.auth_header_key() == "not-needed"
+    monkeypatch.setenv("LLM_API_KEY", "local-token")
+    assert llm.auth_header_key() == "local-token"
+
+
+def test_a_non_openrouter_endpoint_waits_for_chat_model(monkeypatch):
+    for var in ("LLM_API_KEY", "OPENROUTER_API_KEY", "CHAT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    assert llm.ready() is False and "CHAT_MODEL" in llm.not_ready_reason()
+    monkeypatch.setenv("CHAT_MODEL", "gpt-4.1-mini")
+    assert llm.ready() is True
+    # Only the configured model: the built-in ids are OpenRouter ids.
+    assert ChatRequest(question="Hi", model="gpt-4.1-mini").model == "gpt-4.1-mini"
+    with pytest.raises(ValueError, match="gpt-4.1-mini"):
+        ChatRequest(question="Hi", model=DEFAULT_MODEL)
+
+
+def test_provider_json_is_merged_over_the_zero_retention_defaults(monkeypatch):
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    default = {"zdr": True, "data_collection": "deny", "sort": "latency"}
+    monkeypatch.setenv("LLM_PROVIDER_JSON", '{"sort": "price"}')
+    assert llm.provider_routing(default) == {"zdr": True, "data_collection": "deny", "sort": "price"}
+    monkeypatch.setenv("LLM_PROVIDER_JSON", '{"zdr": false}')
+    assert llm.provider_routing(default)["zdr"] is False  # an explicit choice is kept
+    for bad in ("not json", "[1, 2]"):
+        monkeypatch.setenv("LLM_PROVIDER_JSON", bad)
+        assert llm.provider_routing(default) == default
+
+
+def test_app_url_drives_invite_and_oauth_links(monkeypatch):
+    from classeur import accounts
+    monkeypatch.setenv("PUBLIC_HOSTS", "docs.example.test")
+    monkeypatch.delenv("APP_URL", raising=False)
+    assert accounts.invite_link("t") == "https://docs.example.test/invite/t"
+    monkeypatch.setenv("APP_URL", "http://nas.local:8000/")
+    assert accounts.invite_link("t") == "http://nas.local:8000/invite/t"
+    assert accounts.public_url("/auth/google/callback") == "http://nas.local:8000/auth/google/callback"
+
+
 def test_chat_model_override_accepted_in_session_and_request(monkeypatch):
     monkeypatch.delenv("CHAT_MODEL", raising=False)
     models, default = _chat_models()

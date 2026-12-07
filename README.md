@@ -131,6 +131,8 @@ papertight uses any OpenAI-compatible Chat Completions endpoint that supports st
 - **OpenAI**: set `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_API_KEY=sk-...`, and `CHAT_MODEL=gpt-4.1-mini` (optionally `EXTRACT_MODEL`).
 - **Ollama / local vLLM**: set `LLM_BASE_URL=http://host.docker.internal:11434/v1` and `CHAT_MODEL=<your-model>`. OpenRouter-specific routing parameters are omitted automatically when `LLM_BASE_URL` is not OpenRouter.
 
+Off OpenRouter, `CHAT_MODEL` is required (chat and extraction wait until it is set), and `OPENROUTER_API_KEY` is never sent: use `LLM_API_KEY`. On OpenRouter, `LLM_PROVIDER_JSON` is merged over the default routing, so zero data retention stays on unless you override `zdr` or `data_collection` yourself.
+
 ### Optional modules (Docker Compose profiles)
 
 - **Local vs. GPU OCR**: `LOCAL_OCR=on` works out of the box on CPU. To rent on-demand Vast.ai GPUs for heavy scan workloads, set `LOCAL_OCR=off`, `GPU_AUTOSCALE=on`, `GPU_MAX_PRICE`, `VAST_API_KEY`, and `RENTAL_SSH_KEY`, then run `docker compose --profile gpu-ocr up -d`.
@@ -139,7 +141,8 @@ papertight uses any OpenAI-compatible Chat Completions endpoint that supports st
 - **MCP server (`mcp` profile)**: set `MCP_ENABLED=on` and `SQL_SANDBOX_SECRET` (random 32+ char token) and run `docker compose --profile mcp up -d`.
 - **Custom Excel sandbox (`xlsx-sandbox` profile)**: set `XLSX_SANDBOX=on` and run `docker compose --profile xlsx-sandbox up -d` (requires standard Docker kernel `sysctls`).
 - **Encrypted S3 backups (`backup` profile)**: set `BACKUP_RECIPIENT` (an `age` public key) and `BACKUP_S3_*`, then run `docker compose --profile backup up -d`.
-- **Public hosting**: replace `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, and `AGENT_DB_PASSWORD` with private random values, set `PUBLIC_HOSTS` and `FORWARDED_ALLOW_IPS`, and terminate HTTPS at your reverse proxy.
+- **Public hosting**: replace `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, and `AGENT_DB_PASSWORD` with private random values (the app refuses to start on the defaults once `PUBLIC_HOSTS` is set), set `PUBLIC_HOSTS`, and terminate HTTPS at your reverse proxy. `FORWARDED_ALLOW_IPS` trusts `127.0.0.1` and the Docker bridge range by default, which covers a proxy on the host or in another container. Set `APP_URL` when links must use another scheme or port (for example `http://nas.local:8000`).
+- **Secrets stay scoped**: Compose passes each service only the variables listed for it in `docker-compose.yml`, so a new setting must be added there to reach the containers.
 
 ## Development
 
@@ -170,10 +173,10 @@ npm run build
 npm test
 ```
 
-Backend suite (against disposable `classeur_test` database):
+Backend suite (against a disposable `classeur_test` database, with the development overlay, which installs pytest):
 
 ```sh
-docker compose exec -T worker python -m pytest -q tests
+docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker python -m pytest -q tests
 ```
 
 ## Further reading

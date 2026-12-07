@@ -3,21 +3,34 @@
 Environment variables:
   LLM_BASE_URL       OpenAI-compatible API root (default: https://openrouter.ai/api/v1).
                      Point this at OpenAI, Ollama (http://host.docker.internal:11434/v1), or vLLM.
-  LLM_API_KEY        Bearer token (falls back to OPENROUTER_API_KEY). Optional for local endpoints.
-  CHAT_MODEL         Model id for chat (default on OpenRouter: deepseek/deepseek-v4.1-flash-1017).
+  LLM_API_KEY        Bearer token. OPENROUTER_API_KEY is used only when LLM_BASE_URL is OpenRouter, so an
+                     OpenRouter key is never sent to another host. Optional for local endpoints.
+  CHAT_MODEL         Model id for chat (default on OpenRouter: deepseek/deepseek-v4.1-flash-1017). Required
+                     off OpenRouter: the built-in model ids only exist there.
   EXTRACT_MODEL      Model id for structured extraction (defaults to CHAT_MODEL).
   TRANSLATE_MODEL    Model id for on-demand translations (defaults to EXTRACT_MODEL).
   LLM_REASONING      on/off for chat reasoning (defaults to on on OpenRouter, off elsewhere).
-  LLM_PROVIDER_JSON  Optional OpenRouter provider routing JSON object. Ignored off OpenRouter.
+  LLM_PROVIDER_JSON  Optional OpenRouter provider routing JSON object, merged over the defaults (so zero data
+                     retention stays on unless the object sets "zdr" or "data_collection" itself). Ignored
+                     off OpenRouter.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 from urllib.parse import urlsplit
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017"
+log = logging.getLogger(__name__)
+_warned: set[str] = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    if key not in _warned:
+        _warned.add(key)
+        log.warning(message)
 
 
 def base_url() -> str:
@@ -31,15 +44,33 @@ def is_openrouter(url: str | None = None) -> bool:
 
 
 def api_key() -> str:
-    return (os.environ.get("LLM_API_KEY") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    key = os.environ.get("LLM_API_KEY", "").strip()
+    if key:
+        return key
+    # The OpenRouter key only ever goes to OpenRouter: a later switch of LLM_BASE_URL must not leak it.
+    return os.environ.get("OPENROUTER_API_KEY", "").strip() if is_openrouter() else ""
 
 
 def ready() -> bool:
-    """True when an API key is configured, or when an explicit non-OpenRouter LLM_BASE_URL is set (e.g. Ollama)."""
-    if api_key():
-        return True
-    custom_url = os.environ.get("LLM_BASE_URL", "").strip()
-    return bool(custom_url and not is_openrouter(custom_url))
+    """True when the configured endpoint can answer: OpenRouter with a key, or another endpoint with CHAT_MODEL.
+
+    Off OpenRouter, CHAT_MODEL is required because the built-in model ids are OpenRouter ids, and sending them to
+    OpenAI or Ollama fails every request. An API key is optional there (local servers need none).
+    """
+    if is_openrouter():
+        return bool(api_key())
+    if not chat_model_override():
+        _warn_once("chat_model", f"LLM_BASE_URL is {base_url()} but CHAT_MODEL is not set: chat and extraction "
+                                 "stay paused until CHAT_MODEL names a model that endpoint serves.")
+        return False
+    return True
+
+
+def not_ready_reason() -> str:
+    """What to set in .env when ready() is false."""
+    if is_openrouter():
+        return "LLM_API_KEY (or OPENROUTER_API_KEY) is not set in .env."
+    return "CHAT_MODEL is not set in .env: name a model that LLM_BASE_URL serves."
 
 
 def auth_header_key() -> str:
@@ -67,14 +98,18 @@ def provider_routing(default: dict) -> dict | None:
     if not is_openrouter():
         return None
     raw = os.environ.get("LLM_PROVIDER_JSON", "").strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            pass
-    return default
+    if not raw:
+        return default
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        _warn_once("provider_json", "LLM_PROVIDER_JSON is not a JSON object: it is ignored and the default "
+                                    "provider routing (zero data retention) applies.")
+        return default
+    # Merged over the defaults, so an override such as {"sort": "price"} keeps zdr and data_collection.
+    return {**default, **parsed}
 
 
 def reasoning_default() -> bool:

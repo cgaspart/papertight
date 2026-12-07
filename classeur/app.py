@@ -1434,8 +1434,10 @@ class ChatRequest(BaseModel):
         override = llm_cfg.chat_model_override()
         if override and v == override:
             return v
-        if v not in MODELS:
-            allowed = [override] if override else list(MODELS)
+        # The built-in ids are OpenRouter ids: another endpoint only serves the CHAT_MODEL it names.
+        builtin = list(MODELS) if llm_cfg.is_openrouter() or not override else []
+        if v not in builtin:
+            allowed = ([override] if override else []) + builtin
             raise ValueError(f"model is one of {', '.join(allowed)}")
         return v
 

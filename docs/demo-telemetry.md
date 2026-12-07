@@ -1,17 +1,15 @@
-# Demo telemetry
+# Admin telemetry
 
 Sign in with an admin account and open **Admin** in the sidebar (or under **Who I am** on mobile), or go to
-**`/admin`** / **`/admin/telemetry`** on the demo host. The page has two groups of views in its side bar.
+**`/admin`** / **`/admin/telemetry`** on your instance. The page has two groups of views in its side bar.
 
-**Business** opens first and leaves the owner's own workspace out of every number: **Overview** (visits and access
-requests in the window, every invited workspace step by step from invite to paying, the last 7 days against the 7
-before, month by month, what needs the owner, recurring revenue and cost, what guests did lately), **Visits** (public
-pages by day, landing page, referring site, campaign and language, robots apart), **People** (invites, the waiting
-list, plans, what each person uses and costs), **Subscriptions** (plans, checkouts against payments, what Polar sent)
-and **Email** (sent, failed and held back by kind, mail forwarded in). Telemetry keeps 30 days; once a day and each
-time a business view opens, its daily numbers are copied to the `daily_counts` table (numbers only, no content), so
-the funnel and the months stay true after that. Recurring revenue is the price list times the live plans, before
-Polar's fee and VAT: no amount is stored here.
+**Business** is for instances that host other people's workspaces, and leaves the admin's own workspace out of
+every number: **Overview** (visits, invited workspaces from invite to active, the last 7 days against the 7 before,
+month by month, cost per workspace), **Visits** (public pages by day and referring site, robots apart), **People**
+(invites, what each person uses and costs), **Subscriptions** (only with `BILLING_ENABLED=on`: plans and what Polar
+sent) and **Email** (sent, failed and held back by kind, mail forwarded in). Telemetry keeps 30 days; once a day and
+each time a business view opens, its daily numbers are copied to the `daily_counts` table (numbers only, no
+content), so the monthly views stay true after that.
 
 **System** combines telemetry and GPU monitoring: a live system health strip (job queue backlog, active GPUs, worker status, and telemetry store size),
 full cost breakdown (chat models, extraction models, live GPU spend, and past OCR runs), and dedicated tabs for

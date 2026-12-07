@@ -302,7 +302,7 @@ async def _answer(question: str, *, model: str, history: list[dict], conn,
     owned_llm = llm is None
     if owned_llm:
         if not llm_cfg.ready():
-            yield failed("LLM_API_KEY (or OPENROUTER_API_KEY) is not set in .env.", "error")
+            yield failed(llm_cfg.not_ready_reason(), "error")
             return
         llm = AsyncOpenAI(base_url=llm_cfg.base_url(), api_key=llm_cfg.auth_header_key())
     agent_conn = None

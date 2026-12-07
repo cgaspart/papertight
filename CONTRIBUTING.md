@@ -32,10 +32,10 @@ npm test
 
 ### Backend
 
-Run the Python test suite against a dedicated disposable test database (`classeur_test`):
+Run the Python test suite against a dedicated disposable test database (`classeur_test`). The development overlay installs pytest in the images:
 
 ```sh
-docker compose exec -T worker python -m pytest -q tests
+docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker python -m pytest -q tests
 ```
 
 ## Pull Request Guidelines

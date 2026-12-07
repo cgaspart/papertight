@@ -7,6 +7,7 @@ or Resend (RESEND_API_KEY). Without either, configured() is False and send() ret
 Set MAIL_FROM (e.g. "papertight <hello@example.com>") and optionally MAIL_REPLY_TO.
 """
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 import json
 import os
 import smtplib
@@ -58,6 +59,12 @@ def _send_smtp(to: str, subject: str, text: str, html: str | None, *,
     for k, v in (headers or {}).items():
         if k.lower() not in ("from", "to", "subject", "reply-to"):
             msg[k] = v
+    # Relays often leave these to the client: without them Gmail and others spam-file or reject the message.
+    if "Date" not in msg:
+        msg["Date"] = formatdate(localtime=False, usegmt=True)
+    if "Message-ID" not in msg:
+        from classeur.emails import message_id_host  # emails imports this module
+        msg["Message-ID"] = make_msgid(domain=message_id_host())
     msg.set_content(text)
     if html:
         msg.add_alternative(html, subtype="html")

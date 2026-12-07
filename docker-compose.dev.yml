@@ -1,5 +1,6 @@
-# Development overlay for live code reloads and local Postgres access:
+# Development overlay for live code reloads, local Postgres access and the test tools (pytest):
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker python -m pytest -q tests
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -T web
 
 services:
@@ -7,16 +8,20 @@ services:
     ports: ["127.0.0.1:5433:5432"]
 
   app:
+    build: {context: ., args: {INSTALL_DEV: "1"}}
     volumes: [".:/app", "data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]
     command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "2"]
 
   worker:
+    build: {context: ., args: {INSTALL_DEV: "1"}}
     volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
 
   extract:
+    build: {context: ., args: {INSTALL_DEV: "1"}}
     volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
 
   embed-worker:
+    build: {context: ., args: {INSTALL_DEV: "1"}}
     volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
 
   web:

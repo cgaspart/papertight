@@ -104,7 +104,8 @@ def main(argv: list[str] | None = None) -> None:
         from classeur.extraction import build_messages, openrouter_complete, request_body
 
         if not openrouter_ready():
-            raise SystemExit("OPENROUTER_API_KEY is not set in .env")
+            from classeur import llm as llm_cfg
+            raise SystemExit(llm_cfg.not_ready_reason())
         complete = openrouter_complete()
         ids = [r["id"] for r in conn.execute(
             """select id from documents d

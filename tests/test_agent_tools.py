@@ -222,7 +222,7 @@ def test_correction_tools_are_hidden_by_default():
     assert [t["function"]["name"] for t in tools_for()] == ["sql", "search", "open"]
     assert "facts" in tools_for()[0]["function"]["description"]
     assert [t["function"]["name"] for t in tools_for(allow_corrections=True)] == [
-        "sql", "search", "open", "correct_record", "state_fact", "retract_fact", "merge_entities",
+        "sql", "search", "open", "correct_record", "state_fact", "retract_fact", "merge_entities", "confirm_payment",
     ]
 
 

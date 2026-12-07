@@ -130,3 +130,36 @@ def test_smtp_transport_sends_when_smtp_host_is_set(monkeypatch):
     host, port, tls, creds, msg = sent[0]
     assert (host, port, tls, creds) == ("smtp.example.test", 587, True, ("mailer", "secret"))
     assert msg["From"] == "papertight <no-reply@example.test>" and msg["To"] == "a@example.com"
+
+
+def test_smtp_transport_adds_date_and_message_id_when_missing(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=15):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            pass
+
+        def send_message(self, msg):
+            sent.append(msg)
+
+    for var in ("RESEND_API_KEY", "SMTP_USER", "MAIL_IN_DOMAIN", "APP_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("PUBLIC_HOSTS", "docs.example.test")
+    monkeypatch.setattr(mail_out.smtplib, "SMTP", FakeSMTP)
+    delivery = mail_out.send("a@example.com", "Invite", "Plain text")
+    msg = sent[0]
+    assert msg["Date"] and msg["Message-ID"].endswith("@docs.example.test>")
+    assert delivery == msg["Message-ID"]

@@ -99,6 +99,9 @@ def test_extracting_documents_wait_on_openrouter_key(client, conn, data_dir, mon
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
     page = client.get("/api/documents").json()
+    assert page["busy"] is False and page["waiting_for_llm"] is True  # off OpenRouter, CHAT_MODEL is required
+    monkeypatch.setenv("CHAT_MODEL", "qwen3:14b")
+    page = client.get("/api/documents").json()
     assert page["busy"] is True and page["waiting_for_llm"] is False
 
 

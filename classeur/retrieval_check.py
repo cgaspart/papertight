@@ -48,7 +48,10 @@ def main(argv: list[str]) -> int:
     p.add_argument("--doc", default=KEY_DOC)
     p.add_argument("ids", nargs="+", type=int)
     a = p.parse_args(argv)
-    if fingerprint(a.key) != committed_fingerprint(a.doc):
+    committed = committed_fingerprint(a.doc)
+    if committed is None:  # e.g. a fresh clone: the benchmark key docs hold private data and are not published
+        print(f"No fingerprint committed in {a.doc}: the key's date is not checked.", file=sys.stderr)
+    elif fingerprint(a.key) != committed:
         print(f"{a.key} doesn't match the fingerprint committed in {a.doc}: the key changed after its commit.",
               file=sys.stderr)
         return 1

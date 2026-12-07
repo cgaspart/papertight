@@ -492,6 +492,10 @@ def delete_own_account(conn: Connection, user_id: int, *, password: str = "", em
 
 
 def public_url(path: str) -> str:
+    """The instance's own URL for links, redirects and the OAuth issuer: APP_URL when set (an HTTP-only LAN
+    install or a non-standard port), else https://<first PUBLIC_HOSTS>, else localhost. Same order as emails._site."""
+    if url := os.environ.get("APP_URL", "").strip().rstrip("/"):
+        return f"{url}{path}"
     hosts = [h.strip() for h in os.environ.get("PUBLIC_HOSTS", "").split(",") if h.strip()]
     return f"https://{hosts[0]}{path}" if hosts else f"http://localhost:8000{path}"
 

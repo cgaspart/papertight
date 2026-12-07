@@ -6,12 +6,12 @@ repeated one at a time. Time to first token counts reasoning tokens; tokens per 
 """
 import argparse
 import json
-import os
 import statistics
 import sys
 import time
 
-from classeur.agent import MODELS, OPENROUTER_URL, request_kwargs, system_prompt
+from classeur import llm as llm_cfg
+from classeur.agent import MODELS, request_kwargs, system_prompt
 from classeur.eval_run import TODAY, require_database
 
 # Answerable from the prompt alone: with no tools offered, a question that needs data makes the model plan a tool call
@@ -63,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--models", type=lambda v: v.split(","), default=list(MODELS))
     p.add_argument("--runs", type=int, default=5)
     a = p.parse_args(argv)
-    client = OpenAI(base_url=OPENROUTER_URL, api_key=os.environ["OPENROUTER_API_KEY"], max_retries=0)
+    if not llm_cfg.ready():
+        raise SystemExit(llm_cfg.not_ready_reason())
+    client = OpenAI(base_url=llm_cfg.base_url(), api_key=llm_cfg.auth_header_key(), max_retries=0)
     with connect_admin(team=1) as conn:
         require_database(conn, "classeur_eval")
         messages = [{"role": "system", "content": system_prompt(conn, TODAY)}, {"role": "user", "content": QUESTION}]

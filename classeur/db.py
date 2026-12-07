@@ -81,9 +81,12 @@ def app_password_to_set(*, role_has_password: bool) -> str | None:
 
 
 def refuse_default_secrets() -> None:
-    """Once the app is served under a public name, the two guessable defaults are refused."""
+    """Once the app is served under a public name, the three guessable defaults are refused."""
     if not os.environ.get("PUBLIC_HOSTS", "").strip():
         return
+    if unquote(urlsplit(admin_url()).password or "") == "classeur":
+        raise RuntimeError("PUBLIC_HOSTS is set: give the database superuser a private password (POSTGRES_PASSWORD, "
+                           "used in DATABASE_ADMIN_URL).")
     if app_password() == "app":
         raise RuntimeError("PUBLIC_HOSTS is set: give classeur_app a private password, in DATABASE_URL or APP_DB_PASSWORD.")
     if (os.environ.get("AGENT_DB_PASSWORD") or "agent") == "agent":

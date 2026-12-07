@@ -297,7 +297,7 @@ def test_graceful_fallback_without_lang_without_key_or_on_llm_error(client, conn
 
 
 def test_known_record_types_stay_aligned_with_frontend_copy():
-    copy_ts = (Path(__file__).resolve().parents[1] / "web" / "src" / "lib" / "copy.ts").read_text(encoding="utf-8")
+    copy_ts = (Path(__file__).resolve().parents[1] / "web" / "src" / "lib" / "copy-en.ts").read_text(encoding="utf-8")
     match = re.search(r"  types: \{\n(.*?)\n  \},", copy_ts, re.S)
     assert match is not None
     ts_keys = set(re.findall(r"([a-z_]+):", match.group(1)))

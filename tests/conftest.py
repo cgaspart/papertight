@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -55,6 +56,28 @@ def conn2(admin, conn):
 @pytest.fixture
 def doc(conn):
     return conn.execute("insert into documents (sha256, filename) values ('x', 'x.txt') returning id").fetchone()["id"]
+
+
+def _instance_settings() -> tuple[str, ...]:
+    """The install-level settings of .env.example, minus the database logins the tests connect with."""
+    keep = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "AGENT_DB_PASSWORD"}
+    example = Path(__file__).resolve().parent.parent / ".env.example"
+    if not example.exists():
+        return ()
+    names = (line.split("=", 1)[0].strip() for line in example.read_text().splitlines()
+             if "=" in line and not line.lstrip().startswith("#"))
+    return tuple(n for n in names if n and n not in keep)
+
+
+_INSTANCE_SETTINGS = _instance_settings()
+
+
+@pytest.fixture(autouse=True)
+def _code_defaults(monkeypatch):
+    """Tests start from the code's defaults, not from the instance's .env: inside the containers Compose sets
+    NOINDEX=on, LOCAL_OCR=on, the LLM endpoint and the rest, which CI does not. A test sets what it needs."""
+    for name in _INSTANCE_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

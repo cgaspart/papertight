@@ -28,8 +28,8 @@ def settings_from_env(env=os.environ) -> Settings:
         raise SystemExit("GPU_AUTOSCALE=on needs GPU_MAX_PRICE in .env: the most to pay per GPU-hour, e.g. 0.40")
     return Settings(
         enabled=enabled,
-        # The benchmark's pick (docs/benchmark/2026-11-gpu-ocr.md): PaddleOCR-VL reads your documents best and runs
-        # as fast on an RTX 3090 as on an RTX 4090.
+        # The benchmark's pick: PaddleOCR-VL read the test documents best and ran as fast on an RTX 3090 as on an
+        # RTX 4090.
         engine=env.get("GPU_ENGINE", "paddleocr-vl"),
         gpus=tuple(g.strip() for g in env.get("GPU_TYPES", "RTX 3090").split(",") if g.strip()),
         tier=env.get("GPU_TIER", "on-demand"),

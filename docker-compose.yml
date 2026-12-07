@@ -49,6 +49,15 @@ x-env: &env
   LLM_PROVIDER_JSON: ${LLM_PROVIDER_JSON-}
   XLSX_FOOTER_TEXT: ${XLSX_FOOTER_TEXT-}
   XLSX_FOOTER_URL: ${XLSX_FOOTER_URL-}
+  EMBED_URL: ${EMBED_URL-http://embed}
+  PARSE_PROCESSES: ${PARSE_PROCESSES-3}
+  RETRY_DELAY_S: ${RETRY_DELAY_S-30}
+  # Product ids only (not secrets): workers read plans too.
+  POLAR_PRODUCT_ESSENTIAL_MONTHLY: ${POLAR_PRODUCT_ESSENTIAL_MONTHLY-}
+  POLAR_PRODUCT_ESSENTIAL_YEARLY: ${POLAR_PRODUCT_ESSENTIAL_YEARLY-}
+  POLAR_PRODUCT_PRO_MONTHLY: ${POLAR_PRODUCT_PRO_MONTHLY-}
+  POLAR_PRODUCT_PRO_YEARLY: ${POLAR_PRODUCT_PRO_YEARLY-}
+  POLAR_PRODUCT_FOUNDING: ${POLAR_PRODUCT_FOUNDING-}
 
 x-gpu-env: &gpu-env
   GPU_MAX_PRICE: ${GPU_MAX_PRICE-}
@@ -57,11 +66,13 @@ x-gpu-env: &gpu-env
   GPU_ENGINE: ${GPU_ENGINE-paddleocr-vl}
   GPU_IDLE_MINUTES: ${GPU_IDLE_MINUTES-30}
   GPU_PADDLE_IMAGE: ${GPU_PADDLE_IMAGE-}
+  GPU_SESSION: ${GPU_SESSION-}
 
+# No env_file: Compose reads .env for the ${...} values above, and each service gets only the variables listed for
+# it. So a secret (LLM key, VAST_API_KEY, SMTP_PASS, ...) reaches only the services that use it, and never the public
+# port-25 mail service. A new setting must be added here to reach the containers.
 x-python: &python
   build: .
-  env_file:
-    - {path: .env, required: false}
   environment: *env
   volumes: ["data:/data", "hf-cache:/root/.cache"]
   depends_on: {db: {condition: service_healthy}}
@@ -117,7 +128,9 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET-}
       ADMIN_EMAIL: ${ADMIN_EMAIL-}
       DEMO_TELEMETRY_TOKEN: ${DEMO_TELEMETRY_TOKEN-}
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS-127.0.0.1}
+      # A proxy on the host reaches the container from the Docker bridge gateway (172.16.0.0/12 by default), not from
+      # 127.0.0.1: trust it so per-IP limits see real client addresses. Direct clients keep their own address.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS-127.0.0.1,172.16.0.0/12}
       XLSX_SANDBOX: ${XLSX_SANDBOX-off}
       XLSX_JOBS_DIR: /jobs
       SQL_SANDBOX_URL: http://sql-sandbox:8001
@@ -125,11 +138,7 @@ services:
       POLAR_ENV: ${POLAR_ENV-sandbox}
       POLAR_ACCESS_TOKEN: ${POLAR_ACCESS_TOKEN-}
       POLAR_WEBHOOK_SECRET: ${POLAR_WEBHOOK_SECRET-}
-      POLAR_PRODUCT_ESSENTIAL_MONTHLY: ${POLAR_PRODUCT_ESSENTIAL_MONTHLY-}
-      POLAR_PRODUCT_ESSENTIAL_YEARLY: ${POLAR_PRODUCT_ESSENTIAL_YEARLY-}
-      POLAR_PRODUCT_PRO_MONTHLY: ${POLAR_PRODUCT_PRO_MONTHLY-}
-      POLAR_PRODUCT_PRO_YEARLY: ${POLAR_PRODUCT_PRO_YEARLY-}
-      POLAR_PRODUCT_FOUNDING: ${POLAR_PRODUCT_FOUNDING-}
+      FOUNDING_SEATS: ${FOUNDING_SEATS-25}
     command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--timeout-graceful-shutdown", "5"]
     ports: ["${APP_BIND:-127.0.0.1:8000}:8000"]
     volumes: ["data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]

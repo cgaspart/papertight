@@ -131,11 +131,11 @@ def test_score_matches_domain_card_descriptors_and_cyrillic_lookalikes():
                 "identifiers": identifiers or {}}
 
     assert _score(inv("Twilio Ireland Limited"),
-                  "Транзакция с Карли. ПОС плащане 19.95 USD EIQ2NTQL WWW.TWILIO.COM DUBLIN") >= 1.0
+                  "Транзакция с Карли. ПОС плащане 19.95 USD GH78JKLM WWW.TWILIO.COM DUBLIN") >= 1.0
     assert _score(inv("NAME-CHEAP.COM"),
                   "Транзакции с Карти.ПОС плащане 7.68 USD MVKGR4AB NAME-CHEAP.COM* ET4CZP WWW.NAMECHEAP") >= 1.0
     assert _score(inv("Vast.ai Inc."),
-                  "Транзакции с Карти.ПОС плащане 25.00 USD RD29HVLS VAST.AI* OC8XIYI VAST.AI") >= 1.0
+                  "Транзакции с Карти.ПОС плащане 25.00 USD AB12CDEF VAST.AI* QR56ST7 VAST.AI") >= 1.0
     assert _score(inv("HIGGSFIELD INC."),
                   "Транзакции с Карти.ПОС плащане 75.00 USD YK34BRNQ HIGGSFIELD INC. WWW.HIGGSFIELD") >= 1.0
     assert _score(inv("Trip.com Travel Singapore Pte. Ltd."),
@@ -194,9 +194,9 @@ def test_unambiguous_fx_card_payments_auto_match_when_label_quotes_exact_foreign
     inv_twilio = _invoice(conn, twilio, "received", 19.95, when="2026-11-01", number="", currency="USD")
     inv_vast1 = _invoice(conn, vast, "received", 25.00, when="2026-11-22", number="V-1", currency="USD")
     inv_vast2 = _invoice(conn, vast, "received", 25.00, when="2026-11-25", number="V-2", currency="USD")
-    l_twilio = _line(conn, -17.85, "2026-11-04", "ПОС плащане 19.95 USD EIQ2NTQL WWW.TWILIO.COM DUBLIN", currency="EUR")
-    l_vast1 = _line(conn, -22.82, "2026-11-21", "ПОС плащане 25.00 USD RD29HVLS VAST.AI* MQ5QSI6 VAST.AI", currency="EUR")
-    l_vast2 = _line(conn, -22.95, "2026-11-25", "ПОС плащане 25.00 USD RD29HVLS VAST.AI* OC8XIYI VAST.AI", currency="EUR")
+    l_twilio = _line(conn, -17.85, "2026-11-04", "ПОС плащане 19.95 USD GH78JKLM WWW.TWILIO.COM DUBLIN", currency="EUR")
+    l_vast1 = _line(conn, -22.82, "2026-11-21", "ПОС плащане 25.00 USD AB12CDEF VAST.AI* XY34ZW9 VAST.AI", currency="EUR")
+    l_vast2 = _line(conn, -22.95, "2026-11-25", "ПОС плащане 25.00 USD AB12CDEF VAST.AI* QR56ST7 VAST.AI", currency="EUR")
     assert match_payments(conn) == 3
     assert set(_paid(conn)) == {(inv_twilio, l_twilio), (inv_vast1, l_vast1), (inv_vast2, l_vast2)}
     statuses = dict(conn.execute("select invoice_id, payment_status from invoice_payments").fetchall())

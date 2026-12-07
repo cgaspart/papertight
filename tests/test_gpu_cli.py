@@ -81,7 +81,7 @@ def test_no_rental_without_the_rental_key(data_dir, monkeypatch, tmp_path):
     monkeypatch.setenv("VAST_API_KEY", "k")
     monkeypatch.setattr(cli, "RENTAL_KEY", str(tmp_path / "missing"))
     monkeypatch.setattr(cli.vast, "create_instance", lambda *a, **k: pytest.fail("rented without a key"))
-    with pytest.raises(SystemExit, match="classeur_rental"):
+    with pytest.raises(SystemExit, match="RENTAL_SSH_KEY"):
         cli.create("vast:123", RECIPES["paddleocr-vl"], None)
 
 
@@ -252,7 +252,6 @@ def test_a_host_that_cannot_start_the_container_fails_at_once():
 
 
 def test_a_host_that_failed_to_start_is_not_rented_again(data_dir, monkeypatch):
-    import opengpu.scan
     import classeur.gpu.__main__ as cli
     monkeypatch.setenv("VAST_API_KEY", "k")
     monkeypatch.setattr(cli.vast, "get_instance", lambda instance_id, api_key: {"actual_status": "offline",
@@ -262,7 +261,6 @@ def test_a_host_that_failed_to_start_is_not_rented_again(data_dir, monkeypatch):
                                  gpu="RTX-4090", price_per_hr=0.35, instance_id="1"))
     searched = {}
     monkeypatch.setattr(cli.vast, "offers", lambda gpu, tier, recipe, avoid=(): searched.update(avoid=avoid) or [])
-    monkeypatch.setattr(opengpu.scan, "scan", lambda *args, **kwargs: SimpleNamespace(offers=[]))
     cli.find_offers("RTX 4090", "on-demand", RECIPES["olmocr"])
     assert searched["avoid"] == [28421]
 
@@ -688,10 +686,11 @@ def test_a_rental_never_hands_a_registry_login_to_the_host(data_dir, rental_key,
 def test_runpod_is_not_searched_until_its_path_is_verified(data_dir, monkeypatch):
     # "No runpod" (2026-11-22): with RUNPOD_API_KEY set, automatic renting could otherwise pick a pod that was never
     # tried and that the default engine's image can't start.
-    import opengpu.scan
+    # The vendored openGPU has no multi-provider scan (opengpu.scan), so only Vast can be searched.
+    import importlib.util
     import classeur.gpu.__main__ as cli
+    assert importlib.util.find_spec("opengpu.scan") is None
     monkeypatch.setattr(cli.vast, "offers", lambda gpu, tier, recipe, avoid=(): [OFFER])
-    monkeypatch.setattr(opengpu.scan, "scan", lambda *a, **k: pytest.fail("RunPod was searched"))
     assert cli.find_offers("RTX 3090", "on-demand", RECIPES["paddleocr-vl"]) == [OFFER]
 
 
