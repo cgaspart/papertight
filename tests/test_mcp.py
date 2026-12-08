@@ -235,6 +235,7 @@ def test_a_cut_list_says_how_long_it_really_is():
 def test_free_parallel_calls_charge_one_question_and_the_cap_refuses_with_the_date(mcp_client, admin, conn, monkeypatch):
     token = token_for(admin, conn, 1, "c@example.com")
     events = recorded(monkeypatch)
+    monkeypatch.setenv("TELEMETRY_FULL_TEAMS", "1")  # client_host is kept for the owner's team only
     monkeypatch.setenv("BILLING_ENABLED", "on")  # after the lifespan, which would want Polar's settings
     with ThreadPoolExecutor(3) as pool:
         answers = list(pool.map(lambda _: tool(mcp_client, token, "list_entities"), range(3)))

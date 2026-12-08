@@ -286,9 +286,11 @@ def test_confirm_payment_proposal_and_home_suggestions_end_to_end(conn):
                           [hit["invoice_id"]]).fetchone()["payment_status"]
     assert status == "paid"
 
-    corrections.undo_correction(conn, applied["correction_id"])
-    status_after = conn.execute("select payment_status from invoice_payments where invoice_id = %s",
-                                [hit["invoice_id"]]).fetchone()["payment_status"]
+    invoice_doc = conn.execute("select document_id from records where id = %s",
+                               [hit["invoice_id"]]).fetchone()["document_id"]
+    corrections.undo_correction(conn, applied["correction_id"])  # rebuilds the records: the invoice gets a new id
+    status_after = conn.execute("select payment_status from invoice_payments where document_id = %s",
+                                [invoice_doc]).fetchone()["payment_status"]
     assert status_after == "unmatched"
 
     # Dismissing the suggestion on Home keeps it hidden.

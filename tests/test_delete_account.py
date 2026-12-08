@@ -28,6 +28,7 @@ def _signed_in_user(admin, name: str, email: str, *, password: str = PASSWORD,
 
 def test_solo_user_deletes_their_account_and_erases_their_workspace(admin, conn, data_dir, monkeypatch):
     monkeypatch.setenv("DEMO_TELEMETRY", "on")
+    monkeypatch.setenv("TELEMETRY_FULL_TEAMS", "1")  # team 1's rows keep their question, to check they survive
     # Put Camille on the waitlist before inviting her, so we verify waitlist cleanup too.
     admin.execute("insert into waitlist (email) values ('camille@example.com')")
     camille, info = _signed_in_user(admin, "Camille", "camille@example.com")

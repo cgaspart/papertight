@@ -1,4 +1,5 @@
 import secrets
+from decimal import Decimal
 
 from psycopg.types.json import Jsonb
 
@@ -206,7 +207,7 @@ def test_unambiguous_fx_card_payments_auto_match_when_label_quotes_exact_foreign
         "select bank_allocated, bank_currency, invoice_amount, invoice_currency from payment_evidence where invoice_id = %s",
         [inv_twilio]).fetchone()
     assert (ev["bank_allocated"], ev["bank_currency"], ev["invoice_amount"], ev["invoice_currency"]) == (
-        17.85, "EUR", 19.95, "USD")
+        Decimal("17.85"), "EUR", Decimal("19.95"), "USD")
 
 
 def test_confirm_fx_and_instalment_preserves_both_sources_through_rebuild(client, conn):
