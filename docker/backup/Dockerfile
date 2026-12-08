@@ -1,6 +1,6 @@
 # Nightly encrypted backups of Postgres and /data to S3-compatible storage.
 # Holds only the public age key; decrypting a backup requires the private key kept off this server.
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache \
       age \
