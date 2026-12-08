@@ -842,6 +842,9 @@ def propose_confirm_payment(conn: Connection, *, invoice_id: int, bank_line_id: 
         "bank_line_id": line_id,
         "remaining_amount": str(remaining),
         "available_amount": str(line["available_amount"]),
+        "bank_amount": _money_str(line["bank_amount"]),
+        "bank_currency": line["bank_currency"],
+        "invoice_currency": invoice["currency"],
     }
     card = {
         "title": f"Confirm payment for {cp_or_doc}",
@@ -1078,15 +1081,33 @@ def apply_proposal(conn: Connection, proposal_id: int) -> dict:
             line_id = int(payload["bank_line_id"])
             settle = bool(payload.get("settle_balance", False))
             amt = None if settle else Decimal(str(payload["amount"]))
-            # Verify the invoice's remaining balance has not changed since the approval card was shown.
-            if settle and prior and prior.get("remaining_amount") is not None:
-                cur_rem = conn.execute(
-                    "select remaining_amount from invoice_payments where invoice_id = %s", [inv_id]
-                ).fetchone()
-                expected_rem = Decimal(str(prior["remaining_amount"]))
-                if (cur_rem is None or cur_rem["remaining_amount"] is None
-                        or abs(cur_rem["remaining_amount"] - expected_rem) > Decimal("0.01")):
-                    raise ConflictError("The invoice's remaining balance changed since this payment was proposed.")
+            # Verify the invoice and bank line amounts/currencies have not drifted since the approval card was shown.
+            if prior:
+                try:
+                    cur_inv = _invoice(conn, inv_id)
+                except PaymentError as e:
+                    raise ConflictError(str(e)) from e
+                if prior.get("remaining_amount") is not None:
+                    expected_rem = Decimal(str(prior["remaining_amount"]))
+                    if (cur_inv.get("remaining_amount") is None
+                            or abs(cur_inv["remaining_amount"] - expected_rem) > Decimal("0.01")):
+                        raise ConflictError("The invoice's remaining balance changed since this payment was proposed.")
+                if prior.get("invoice_currency") is not None and cur_inv.get("currency") != prior["invoice_currency"]:
+                    raise ConflictError("The invoice's currency changed since this payment was proposed.")
+                cur_lines = _available_lines(conn, cur_inv, line_id=line_id)
+                if not cur_lines:
+                    raise ConflictError("The bank line changed or is no longer available since this payment was proposed.")
+                cur_line = cur_lines[0]
+                if prior.get("available_amount") is not None:
+                    expected_avail = Decimal(str(prior["available_amount"]))
+                    if abs(cur_line["available_amount"] - expected_avail) > Decimal("0.01"):
+                        raise ConflictError("The bank line's available amount changed since this payment was proposed.")
+                if prior.get("bank_amount") is not None:
+                    expected_bank = Decimal(str(prior["bank_amount"]))
+                    if abs(cur_line["bank_amount"] - expected_bank) > Decimal("0.01"):
+                        raise ConflictError("The bank line's amount changed since this payment was proposed.")
+                if prior.get("bank_currency") is not None and cur_line.get("bank_currency") != prior["bank_currency"]:
+                    raise ConflictError("The bank line's currency changed since this payment was proposed.")
             try:
                 conf_id, _ = _confirm_payment_in_tx(conn, inv_id, line_id, amt, settle)
             except PaymentError as e:

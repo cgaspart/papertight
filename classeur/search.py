@@ -9,7 +9,7 @@ import httpx
 from psycopg import Connection
 
 from classeur import telemetry
-from classeur.db import apply_schema, connect, connect_admin, set_team
+from classeur.db import apply_schema, connect, connect_admin, refuse_default_worker_secrets, set_team
 from classeur.embed_check import embed_server
 from classeur.readers.sheets import _is_value
 
@@ -169,8 +169,10 @@ def embed_new(conn: Connection) -> float:
 def watch() -> None:
     """Gives every new element its vector (parse, OCR or a re-read), so a new upload is searchable on its own."""
     try:
-        with connect_admin() as admin:
-            apply_schema(admin)
+        refuse_default_worker_secrets()
+        if os.environ.get("DATABASE_ADMIN_URL"):
+            with connect_admin() as admin:
+                apply_schema(admin)
         with connect(application_name="embed-worker") as conn:
             telemetry.record("worker.started", worker="embed", stage="embed")
             while True:

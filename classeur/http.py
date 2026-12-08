@@ -4,6 +4,40 @@ from email.utils import parsedate_to_datetime
 import json
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+
+MAX_RESPONSE_BYTES = 16 << 20
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    _NoRedirect(),
+)
+
+
+def open_url(url_or_req: str | urllib.request.Request, *, timeout: float = 30):
+    """Opens an http(s) URL without following redirects (prevents blind SSRF and cross-host Bearer leaks)."""
+    url = url_or_req.full_url if isinstance(url_or_req, urllib.request.Request) else str(url_or_req)
+    scheme = urlsplit(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {scheme!r}")
+    if urllib.request.urlopen is not _ORIG_URLOPEN:
+        return urllib.request.urlopen(url_or_req, timeout=timeout)
+    return _OPENER.open(url_or_req, timeout=timeout)
+
+
+def read_bounded(resp, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
+    raw = resp.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"HTTP response exceeded {max_bytes} bytes")
+    return raw
 
 
 def parse_retry_after(headers) -> float | None:
@@ -41,12 +75,12 @@ def request_json(method: str, url: str, body: dict | None = None, headers: dict 
         headers={"Content-Type": "application/json", "User-Agent": "classeur/0.1", **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+        with open_url(req, timeout=timeout) as resp:
+            raw = read_bounded(resp)
     except urllib.error.HTTPError as e:  # the body says why (bad key, out of memory, unknown model)
         raise HTTPStatusError(
             e.code,
-            f"HTTP {e.code}: {' '.join(e.read().decode(errors='replace').split())[:300]}",
+            f"HTTP {e.code}: {' '.join(e.read(4096).decode(errors='replace').split())[:300]}",
             retry_after=parse_retry_after(e.headers),
         ) from e
     return json.loads(raw) if raw.strip() else {}

@@ -1,11 +1,32 @@
 """The admin page's People tab: invite someone, a fresh link, plan overrides, remove a team, and what each person costs."""
 from datetime import UTC, datetime
+import hashlib
+import hmac
 from typing import Annotated, Literal
 
-from fastapi import Form, Request
+from fastapi import Form, HTTPException, Request
 
 from classeur import accounts, emails
 from classeur.db import connect_admin
+
+_CSRF_COOKIE = "classeur_session"
+
+
+def csrf_token_for(session_cookie: str | None) -> str:
+    """Derives a session-bound synchronizer CSRF token for /admin/people/* HTML forms."""
+    if not session_cookie:
+        return ""
+    return hmac.new(b"papertight-admin-people-csrf", session_cookie.encode(), hashlib.sha256).hexdigest()
+
+
+def csrf_token(request: Request) -> str:
+    return csrf_token_for(request.cookies.get(_CSRF_COOKIE))
+
+
+def _check_csrf(request: Request, submitted: str) -> None:
+    expected = csrf_token(request)
+    if not expected or not submitted or not hmac.compare_digest(expected, submitted):
+        raise HTTPException(403, "Invalid CSRF token")
 
 
 def rows(people: list[dict], usage: dict[int, dict], gpu_cost: float) -> list[dict]:
@@ -66,9 +87,10 @@ def _answer(request: Request, notice: dict, period: str):
 def invite(request: Request, name: Annotated[str, Form(max_length=120)] = "",
            email: Annotated[str, Form(max_length=254)] = "", admin: Annotated[bool, Form()] = False,
            ask_name: Annotated[bool, Form()] = False, period: Annotated[str, Form()] = "30d",
-           lang: Annotated[Literal["en", "fr"], Form()] = "fr"):
+           lang: Annotated[Literal["en", "fr"], Form()] = "fr", csrf: Annotated[str, Form(max_length=128)] = ""):
     """A guest gets a team of their own; an admin joins the owner's team. `ask_name` is the waiting list's button: no
     name is typed here, the person gives theirs when they open the link."""
+    _check_csrf(request, csrf)
     try:
         with connect_admin() as conn:
             token = accounts.invite(conn, name, email, admin=admin, team=request.state.team_id if admin else None,
@@ -79,7 +101,8 @@ def invite(request: Request, name: Annotated[str, Form(max_length=120)] = "",
 
 
 def new_link(request: Request, email: Annotated[str, Form(max_length=254)] = "", period: Annotated[str, Form()] = "30d",
-             lang: Annotated[Literal["en", "fr"], Form()] = "fr"):
+             lang: Annotated[Literal["en", "fr"], Form()] = "fr", csrf: Annotated[str, Form(max_length=128)] = ""):
+    _check_csrf(request, csrf)
     try:
         with connect_admin() as conn:
             token = accounts.reinvite(conn, email)
@@ -97,7 +120,9 @@ def _mailed(request: Request, token: str, email: str, name: str, lang: str, peri
 
 
 def set_plan(request: Request, team: Annotated[int, Form()] = 0, plan: Annotated[str, Form(max_length=32)] = "",
-             until: Annotated[str, Form(max_length=32)] = "", period: Annotated[str, Form()] = "30d"):
+             until: Annotated[str, Form(max_length=32)] = "", period: Annotated[str, Form()] = "30d",
+             csrf: Annotated[str, Form(max_length=128)] = ""):
+    _check_csrf(request, csrf)
     parsed_until: datetime | None = None
     clean_plan = plan.strip().lower()
     if until.strip() and clean_plan not in ("", "auto"):
@@ -120,7 +145,8 @@ def set_plan(request: Request, team: Annotated[int, Form()] = 0, plan: Annotated
 
 
 def remove(request: Request, team: Annotated[int, Form()] = 0, typed_name: Annotated[str, Form(max_length=200)] = "",
-           period: Annotated[str, Form()] = "30d"):
+           period: Annotated[str, Form()] = "30d", csrf: Annotated[str, Form(max_length=128)] = ""):
+    _check_csrf(request, csrf)
     if team == request.state.team_id:
         return _answer(request, {"error": "You can't remove your own team."}, period)
     try:

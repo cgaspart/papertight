@@ -2078,7 +2078,11 @@ def _produce(conn: Connection, export_id: str, kind: str, write) -> tuple[dict, 
             tmp_path = Path(tmp.name)
         try:
             built, version = write(tmp_path)
-            digest = hashlib.sha256(tmp_path.read_bytes()).hexdigest()
+            h = hashlib.sha256()
+            with tmp_path.open("rb") as f:
+                while chunk := f.read(65536):
+                    h.update(chunk)
+            digest = h.hexdigest()
             os.replace(tmp_path, path)
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -2144,14 +2148,17 @@ def make_custom(conn: Connection, *, team_id: int, user_id: int | None, title: s
     w = words(lang)
 
     def write(tmp_path: Path) -> tuple[Built, int]:
-        version = conn.execute("select data_version from teams where id = %s", [team_id]).fetchone()["data_version"]
-        # The code may have read any document: deleting any of them removes the file (purge_for_documents).
-        sources = [r["id"] for r in conn.execute("select id from documents order by id")]
         result = xlsx_sandbox.run(conn, code, timeout_s=45, base_url=base_url, trace_title=w["trace_title"],
                                   trace_note=w["trace_note"].format(day=datetime.now(timezone.utc).date().isoformat()),
                                   footer_text=w["footer"], footer_url=w["footer_url"])
         if not result.ok:
             raise ExportError(_sandbox_error(result))
+        # Prefer data_version and sources captured inside build_snapshot()'s REPEATABLE READ transaction so documents
+        # added while waiting for the sandbox lock are always tracked for deletion purge.
+        version = (result.data_version if result.data_version is not None else
+                   conn.execute("select data_version from teams where id = %s", [team_id]).fetchone()["data_version"])
+        sources = (result.sources if result.sources is not None else
+                   [r["id"] for r in conn.execute("select id from documents order by id")])
         tmp_path.write_bytes(result.xlsx)
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", title) + ".xlsx"
         text = (f"Custom file ready: {name}, made by your code (it is kept in the file's '{w['trace_title']}' sheet). "
@@ -2196,14 +2203,21 @@ def make_zip(conn: Connection, *, team_id: int, user_id: int | None, title: str,
     def write(tmp_path: Path) -> tuple[Built, int]:
         version = conn.execute("select data_version from teams where id = %s", [team_id]).fetchone()["data_version"]
         sources, missing = [], []
+        total_bytes = 0
+        max_zip_bytes = 250 << 20
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for doc_id in (i for i in ids if i in found):
                 d = found[doc_id]
-                if not d["sha256"] or not file_path(d["sha256"]).is_file():
+                fp = file_path(d["sha256"]) if d["sha256"] else None
+                if fp is None or not fp.is_file():
                     missing.append(d["filename"] or f"document {doc_id}")
                     continue
+                size = fp.stat().st_size
+                if total_bytes + size > max_zip_bytes:
+                    raise ExportError(f"These documents exceed the {max_zip_bytes >> 20} MB zip limit: narrow the selection or split it.")
+                total_bytes += size
                 sources.append(doc_id)
-                z.write(file_path(d["sha256"]), f"{len(sources):03d} {_zip_name(d['filename'], doc_id)}")
+                z.write(fp, f"{len(sources):03d} {_zip_name(d['filename'], doc_id)}")
         if not sources:
             raise ExportError("None of these documents has its original file any more.")
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", title) + ".zip"
@@ -2299,13 +2313,22 @@ def documents_zip(conn: Connection, row: dict, dest: Path) -> int:
     docs = {r["id"]: r for r in conn.execute("select id, sha256, filename from documents where id = any(%s)",
                                              [list(row["sources"])])}
     n = 0
+    total_bytes = 0
+    max_zip_bytes = 250 << 20
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
         for number, doc in enumerate(row["sources"], start=1):
             d = docs.get(doc)
-            if d is None or not file_path(d["sha256"]).is_file():
+            if d is None:
                 continue
+            fp = file_path(d["sha256"])
+            if not fp.is_file():
+                continue
+            size = fp.stat().st_size
+            if total_bytes + size > max_zip_bytes:
+                raise ExportError(f"Documents archive exceeds the {max_zip_bytes >> 20} MB limit.")
+            total_bytes += size
             name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "_", d["filename"]).strip(" .") or f"document-{doc}"
-            z.write(file_path(d["sha256"]), f"{number:03d} {name[:150]}")
+            z.write(fp, f"{number:03d} {name[:150]}")
             n += 1
     return n
 

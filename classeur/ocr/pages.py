@@ -5,6 +5,9 @@ import threading
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
+# Cap image pixel count (~40 MP) before exif_transpose/resizing to prevent decompression OOM bombs.
+Image.MAX_IMAGE_PIXELS = 40_000_000
+
 # pdfium is not thread-safe, and each rented GPU's reader renders its own pages: only pdfium's part (~10–25 ms a page)
 # waits here, the resizing and PNG making (~80–200 ms) run side by side. ponytail: ~50 GPUs' worth of pages a second;
 # render in a process pool beyond that.

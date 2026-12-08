@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import itertools
 import json
 import os
@@ -30,8 +31,9 @@ POLL_S = 0.2  # Avoid spinning when the app has no job ready.
 RESTART_ERROR = "the sandbox kept state after a job: restarting"
 ERROR_MARKER = b"\nXLSX_WORKER_ERROR:"
 SETTINGS = ("LOAD json", "SET threads = 1", "SET memory_limit = '{memory_mb}MB'", "SET max_temp_directory_size = '0B'",
-            "SET enable_external_access = false", "SET autoinstall_known_extensions = false",
-            "SET allow_community_extensions = false", "SET lock_configuration = true")
+            "SET enable_external_access = false", "SET autoload_known_extensions = false",
+            "SET autoinstall_known_extensions = false", "SET allow_community_extensions = false",
+            "SET lock_configuration = true")
 DENIED_EVENTS = ("socket.", "subprocess.", "os.system", "os.exec", "os.posix_spawn", "os.fork",
                  "os.spawn", "os.kill", "ctypes.", "os.putenv")
 
@@ -138,6 +140,9 @@ def worker(rundir: Path, settings: dict) -> int:
                 code_start = 3
             for index, line in enumerate(code.splitlines(), code_start):
                 trace.write_string(index, 0, line)
+            atexit._clear()
+            if wb.filename != "out.xlsx":
+                raise ValueError("wb.filename must not be changed")
             orig_close(wb)
     except BaseException as exc:
         sys.stdout.flush()

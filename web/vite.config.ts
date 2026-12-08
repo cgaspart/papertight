@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  build: { sourcemap: true },
+  build: { sourcemap: false },
   server: {
     host: '127.0.0.1',
     // The API is the FastAPI app. It must see the address the browser used (Host), not the proxy's target: it refuses

@@ -133,20 +133,25 @@ def _link(page: str) -> str:
     return re.search(r"/invite/([\w-]+)", page).group(1)
 
 
+def _admin_csrf(owner_client) -> dict[str, str]:
+    from classeur import admin_people
+    return {"csrf": admin_people.csrf_token_for(owner_client.cookies.get("classeur_session"))}
+
+
 def test_the_owner_sees_who_waits_until_they_are_invited(anon, owner_client, admin):
     for email in ("ana@hotel.example", "<b>x</b>@hotel.example"):
         admin.execute("insert into waitlist (email) values (%s)", [email])
     page = owner_client.get("/admin/telemetry", params=PEOPLE).text
     assert "Waiting for an invite" in page and 'data-waiting="ana@hotel.example"' in page
     assert "<b>x</b>" not in page  # an address is shown as text, whatever it holds
-    invited = owner_client.post("/admin/people/invite", data={"email": "ana@hotel.example", "ask_name": "true"}).text
+    invited = owner_client.post("/admin/people/invite", data={**_admin_csrf(owner_client), "email": "ana@hotel.example", "ask_name": "true"}).text
     assert "/invite/" in invited and 'data-waiting="ana@hotel.example"' not in invited
     assert [w["email"] for w in accounts.waiting(admin)] == ["<b>x</b>@hotel.example"]
 
 
 def test_an_invite_from_the_list_asks_the_person_for_their_name(anon, owner_client, admin):
     admin.execute("insert into waitlist (email) values ('ana@hotel.example')")
-    token = _link(owner_client.post("/admin/people/invite", data={"email": "ana@hotel.example", "ask_name": "true"}).text)
+    token = _link(owner_client.post("/admin/people/invite", data={**_admin_csrf(owner_client), "email": "ana@hotel.example", "ask_name": "true"}).text)
     assert anon.get(f"/api/invite/{token}").json() == {"name": "", "email": "ana@hotel.example", "reset": False}
     # Until then the owner's list shows them, and their team, by the address.
     assert admin.execute("select t.name from teams t join users u on u.team_id = t.id where u.email = 'ana@hotel.example'"
@@ -165,7 +170,7 @@ def test_an_invite_from_the_list_asks_the_person_for_their_name(anon, owner_clie
 
 
 def test_a_name_the_owner_typed_is_not_the_persons_to_change(anon, owner_client, conn):
-    token = _link(owner_client.post("/admin/people/invite", data={"name": "Bo", "email": "bo@example.com"}).text)
+    token = _link(owner_client.post("/admin/people/invite", data={**_admin_csrf(owner_client), "name": "Bo", "email": "bo@example.com"}).text)
     assert anon.get(f"/api/invite/{token}").json()["name"] == "Bo"
     signed = anon.post(f"/api/invite/{token}", json={"password": "correct horse battery", "name": "Mallory"})
     assert signed.status_code == 200 and signed.json()["user"]["name"] == "Bo"
@@ -177,7 +182,7 @@ def test_a_name_the_owner_typed_is_not_the_persons_to_change(anon, owner_client,
 
 
 def test_the_main_invite_form_still_needs_a_name(owner_client):
-    assert "needs a name" in owner_client.post("/admin/people/invite", data={"name": "", "email": "x@example.com"}).text
+    assert "needs a name" in owner_client.post("/admin/people/invite", data={**_admin_csrf(owner_client), "name": "", "email": "x@example.com"}).text
 
 
 def test_a_guest_never_sees_the_list(admin, client):

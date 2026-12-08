@@ -18,12 +18,17 @@ from classeur import telemetry
 
 BROWSER_LIMIT = 32 * 1024
 ANON_BROWSER_PER_HOUR = 300
+AUTH_BROWSER_PER_HOUR = 600
+_AUTH_TRACKED_USERS = 4096
+_PLAIN_BROWSER_STACK_MAX = 512
 _ANON_KINDS = frozenset({"error", "unhandled_rejection", "render_error", "api_error"})
 _PAGES = re.compile(r"/(?:chat|corrections|documents(?:/\d+)?|entities(?:/\d+)?|gpu|me|people|sign-in|sign-up|welcome)?")
 _QUIET_ROUTES = {"/api/admin/telemetry/query", "/api/telemetry/browser", "/telemetry-browser.js"}
 _anon_times: deque[float] = deque()
 _anon_warned_until = 0.0
 _anon_lock = threading.Lock()
+_auth_times: dict[int, deque[float]] = {}
+_auth_lock = threading.Lock()
 
 
 def route_name(scope: Scope) -> str:
@@ -143,6 +148,26 @@ def _consume_anon_slot() -> tuple[bool, bool]:
         return True, False
 
 
+def _consume_auth_slot(user_id: int) -> bool:
+    """Allow up to AUTH_BROWSER_PER_HOUR browser telemetry events per authenticated user per sliding hour."""
+    now = time.monotonic()
+    cutoff = now - 3600.0
+    with _auth_lock:
+        if len(_auth_times) >= _AUTH_TRACKED_USERS and user_id not in _auth_times:
+            for stale in [uid for uid, times in _auth_times.items() if not times or times[-1] <= cutoff]:
+                del _auth_times[stale]
+            if len(_auth_times) >= _AUTH_TRACKED_USERS:
+                oldest = min(_auth_times, key=lambda uid: _auth_times[uid][-1] if _auth_times[uid] else 0.0)
+                del _auth_times[oldest]
+        times = _auth_times.setdefault(user_id, deque())
+        while times and times[0] <= cutoff:
+            times.popleft()
+        if len(times) >= AUTH_BROWSER_PER_HOUR:
+            return False
+        times.append(now)
+        return True
+
+
 async def browser_event(request: Request) -> Response:
     if not telemetry.enabled():
         return Response(status_code=204)
@@ -151,7 +176,8 @@ async def browser_event(request: Request) -> Response:
         event = BrowserEvent.model_validate_json(body)
     except ValidationError:
         raise HTTPException(422, "Invalid browser telemetry") from None
-    authenticated = getattr(request.state, "user_id", None) is not None
+    user_id = getattr(request.state, "user_id", None)
+    authenticated = user_id is not None
     if not authenticated:
         if event.kind not in _ANON_KINDS:
             raise HTTPException(401, "Not signed in")
@@ -161,6 +187,8 @@ async def browser_event(request: Request) -> Response:
                 await telemetry.record_async("telemetry.browser_rate_limited", level="warning",
                                              cap_per_hour=ANON_BROWSER_PER_HOUR)
             return Response(status_code=204)
+    elif not _consume_auth_slot(int(user_id)):
+        return Response(status_code=204)
     page = event.page.split("?", 1)[0].split("#", 1)[0]
     page = "/invite/{token}" if page.startswith("/invite/") else page if _PAGES.fullmatch(page) else "<other>"
     preview = event.kind.startswith("preview_chat_")
@@ -169,6 +197,9 @@ async def browser_event(request: Request) -> Response:
     if not authenticated:
         data.pop("conversation_id", None)
         data.pop("turn_id", None)
+    team_id = getattr(request.state, "team_id", None)
+    if isinstance(data.get("stack"), str) and team_id not in telemetry.full_teams():
+        data["stack"] = data["stack"][:_PLAIN_BROWSER_STACK_MAX]
     if event.kind == "api_error" and isinstance(data.get("details"), dict):
         data["details"] = {k: data["details"][k] for k in ("method", "path", "status") if k in data["details"]}
     elif event.kind == "citation_opened":  # which document, and from where in the answer: nothing it says

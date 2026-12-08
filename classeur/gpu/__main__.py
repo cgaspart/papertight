@@ -170,9 +170,13 @@ def _key(name: str) -> str:
 
 
 def _public_key() -> str:
+    if Path(RENTAL_KEY).is_file():
+        pub = subprocess.run(["ssh-keygen", "-y", "-f", RENTAL_KEY], capture_output=True, text=True)
+        if pub.returncode == 0 and pub.stdout.strip():
+            return pub.stdout.strip().splitlines()[0]
     keys = subprocess.run(["ssh-add", "-L"], capture_output=True, text=True).stdout.splitlines()
     if not keys:
-        raise SystemExit("No key in the SSH agent: run `ssh-add` on your Mac")
+        raise SystemExit(f"Could not derive a public key from {RENTAL_KEY} or ssh-add -L")
     return keys[0]
 
 

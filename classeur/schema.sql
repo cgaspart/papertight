@@ -818,10 +818,12 @@ grant select, insert, update, delete on app_sign_ins to classeur_app;
 grant insert on waitlist to classeur_app;
 grant select (created_at) on waitlist to classeur_app;
 grant select, insert, delete on mail_log to classeur_app;
+grant update (resend_id, error) on mail_log to classeur_app;
 grant usage on sequence mail_log_id_seq to classeur_app;
 -- Resolution, corrections and "who I am" take this lock, one per team (resolve.py, corrections.py); the block above
 -- took advisory locks away from every login.
 grant execute on function pg_advisory_xact_lock(int, int) to classeur_app;
+grant execute on function pg_try_advisory_xact_lock(int, int) to classeur_app;
 
 -- Idempotent check-constraint updates for existing databases:
 -- 1) corrections.kind adds remove_entity and confirm_payment.
@@ -987,8 +989,10 @@ do $$ declare f regprocedure; begin
                                    'pg_logical_emit_message', 'pg_tablespace_size', 'pg_database_size',
                                    'pg_total_relation_size', 'pg_relation_size', 'pg_table_size', 'pg_indexes_size',
                                    'pg_current_wal_lsn', 'pg_current_wal_insert_lsn', 'pg_current_wal_flush_lsn',
-                                   'pg_current_snapshot', 'txid_current_snapshot', 'pg_control_checkpoint'))
+                                   'pg_current_snapshot', 'txid_current_snapshot', 'pg_control_checkpoint',
+                                   'set_config'))
   loop execute format('revoke execute on function %s from public', f); end loop;
+  execute 'grant execute on function pg_catalog.set_config(text, text, boolean) to classeur_app';
 end $$;
 
 -- The chat model's SQL (phase 5b, and teams): it sees one schema of views and nothing else. The SQL it writes could

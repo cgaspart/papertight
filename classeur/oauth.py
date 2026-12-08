@@ -184,13 +184,16 @@ def _address(ip: str) -> str:
 
 
 _NAT64_NETS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_PKCE_VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
+_OAUTH_APPROVE_LOCK = 4248
 
 
 def _is_public_ip(a: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if not a.is_global:
+    if (not a.is_global or a.is_multicast or a.is_private or a.is_loopback
+            or a.is_link_local or a.is_reserved or a.is_unspecified):
         return False
     if a.version == 6:
-        if a.ipv4_mapped is not None and not a.ipv4_mapped.is_global:
+        if a.ipv4_mapped is not None and not _is_public_ip(a.ipv4_mapped):
             return False
         if any(a in net for net in _NAT64_NETS):
             return False
@@ -206,7 +209,8 @@ def _counted(table: dict[str, collections.deque[float]], ip: str, window: int, c
             for quiet in [k for k, hits in table.items() if not hits or hits[-1] <= since]:
                 del table[quiet]
             while len(table) >= 10_000:
-                table.pop(next(iter(table)))
+                oldest = min(table, key=lambda k: table[k][-1] if table[k] else 0.0)
+                del table[oldest]
         hits = table.setdefault(_address(ip), collections.deque())
         while hits and hits[0] <= since:
             hits.popleft()
@@ -506,8 +510,11 @@ def approve(conn: Connection, req: str, *, user_id: int, team_id: int, write: bo
     """Grants the request (write only if the client asked and the person ticked it) and answers the redirect that
     carries a 60-second code."""
     with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(%s, %s)", [_OAUTH_APPROVE_LOCK, int(team_id)])
         row = _take(conn, req)
         card = _card(row)
+        if not app_room(conn, team_id, row["client_id"], name=card["client_name"], host=card["client_host"]):
+            raise OAuthError("access_denied", "Connected app limit reached.", 403)
         scopes = ["mcp:read"] + (["mcp:write"] if write and card["write_offered"] else [])
         # ponytail: no unique index on (user_id, client_id), so two approvals racing for the same app can make two
         # grants; both work and both list. A unique index if it shows up.
@@ -568,6 +575,8 @@ def _trade_code(conn: Connection, form) -> dict:
                        "returning c.grant_id, c.redirect_uri, c.code_challenge, c.resource, g.client_id, g.scopes",
                        [accounts.token_hash(code)]).fetchone()
     if row is None:
+        raise _bad("code")
+    if not _PKCE_VERIFIER.fullmatch(verifier):
         raise _bad("code")
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
     wanted = form.get("resource")

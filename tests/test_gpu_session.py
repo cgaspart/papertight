@@ -24,7 +24,7 @@ def test_tunnel_binds_loopback_on_both_ends(data_dir):
         "-p", "31022", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={data_dir}/gpu_known_hosts-vast-7835610", "-o", "ServerAliveInterval=30",
         "-o", "ConnectTimeout=10", "-i", "/run/secrets/rental_key", "-o", "IdentitiesOnly=yes",
-        "-o", "IdentityAgent=none", "root@ssh5.vast.ai"]
+        "-o", "IdentityAgent=none", "--", "root@ssh5.vast.ai"]
 
 
 def test_each_rental_keeps_its_own_host_keys(data_dir):

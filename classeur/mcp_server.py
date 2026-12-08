@@ -184,8 +184,8 @@ q searches the documents' words (a match shows the passage and its link); folder
 previous page; limit is up to 200. Each document has its status, stage and link.""")
 async def browse_documents(ctx: Context, q: str = "", folder: str | None = None, year: int | None = None,
                            month: int | None = None, cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
-    return await _call(ctx, "browse_documents", mcp_tools.browse_documents, q=q, folder=folder, year=year, month=month,
-                       cursor=cursor, limit=limit)
+    return await _call(ctx, "browse_documents", mcp_tools.browse_documents, q=(q or "")[:255], folder=folder,
+                       year=year, month=month, cursor=cursor, limit=limit)
 
 
 @_tool
@@ -204,7 +204,8 @@ async def search_passages(ctx: Context, query: str, document_ids: list[int] | No
     """Searches the documents' passages by words and meaning. text has one line per hit: [e<element id>]
     d<document id>, the file name, its page or sheet, and a snippet; links maps each e<id> to its place in papertight.
     document_ids keeps the search to those documents; k is how many hits, 1 to 25 (5 on the Free plan)."""
-    return await _call(ctx, "search_passages", mcp_tools.search_passages, query=query, document_ids=document_ids, k=k)
+    return await _call(ctx, "search_passages", mcp_tools.search_passages, query=(query or "")[:255],
+                       document_ids=document_ids, k=k)
 
 
 @_tool
@@ -221,7 +222,8 @@ async def list_entities(ctx: Context, q: str = "", kind: str | None = None, offs
     many invoices sent to them are still waiting. q filters by name, kind by kind (kinds lists them). A page at a
     time: total says how many match, limit is up to 200, and next_offset is the offset of the next page (null on the
     last one)."""
-    return await _call(ctx, "list_entities", mcp_tools.list_entities, q=q, kind=kind, offset=offset, limit=limit)
+    return await _call(ctx, "list_entities", mcp_tools.list_entities, q=(q or "")[:255], kind=kind,
+                       offset=offset, limit=limit)
 
 
 @_tool
@@ -257,14 +259,22 @@ async def running():
 
 # The guard in front of /mcp.
 
-def _our_origin(origin: str, host: str) -> bool:
+def _our_origin(origin: str, host: str, scheme: str | None = None) -> bool:
     """As app._our_page: a page served from the address the request came to, or from one of PUBLIC_HOSTS."""
     try:
-        page = urlsplit(origin).netloc.lower()
+        parts = urlsplit(origin)
     except ValueError:
         return False
-    return page == host.lower() or page in [h.strip().lower() for h in os.environ.get("PUBLIC_HOSTS", "").split(",")
-                                            if h.strip()]
+    orig_scheme = parts.scheme.lower()
+    if orig_scheme not in ("http", "https"):
+        return False
+    page = parts.netloc.lower()
+    public = [h.strip().lower() for h in os.environ.get("PUBLIC_HOSTS", "").split(",") if h.strip()]
+    if page in public:
+        return orig_scheme == "https"
+    if page == host.lower():
+        return scheme is None or orig_scheme == scheme.lower()
+    return False
 
 
 def _verify(token: str) -> tuple[dict, str] | None:
@@ -280,7 +290,7 @@ async def _refusal(request: Request) -> PlainTextResponse | None:
     if request.method != "POST":  # stateless: no stream to open (it would never end) and no session to delete
         return PlainTextResponse("Method Not Allowed", 405, headers={"Allow": "POST"})
     origin = request.headers.get("origin")
-    if origin and not _our_origin(origin, request.headers.get("host", "")):
+    if origin and not _our_origin(origin, request.headers.get("host", ""), request.url.scheme):
         return PlainTextResponse("Cross-site request refused", 403)
     kind, _, token = request.headers.get("authorization", "").partition(" ")
     found = await anyio.to_thread.run_sync(_verify, token.strip()) if kind.lower() == "bearer" and token.strip() else None

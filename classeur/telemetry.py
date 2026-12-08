@@ -35,7 +35,7 @@ _CREDENTIAL_ENV = (
 )
 _SECRETS = re.compile(
     r"\bBearer[ \t]+[^\s,\"']+|\bsk-(?:or-)?[a-z0-9_-]{12,}\b"
-    r"|(?<=/invite/)(?!\{token\})[^/\s?#\"')]+|(?<=://)[^\s/@]+:[^\s/@]+(?=@)",
+    r"|(?<=/(?:invite|api/w|w)/)(?!\{token\})[^/\s?#\"')]+|(?<=://)[^\s/@]+:[^\s/@]+(?=@)",
     re.IGNORECASE,
 )
 _PLAIN_STRINGS = {"method", "route", "stage", "worker", "kind", "model", "plan", "source", "doc_type", "lang",

@@ -35,12 +35,18 @@ def _warn_once(key: str, message: str) -> None:
 
 def base_url() -> str:
     raw = os.environ.get("LLM_BASE_URL", "").strip()
-    return raw.rstrip("/") if raw else OPENROUTER_URL
+    if not raw:
+        return OPENROUTER_URL
+    scheme = urlsplit(raw).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"LLM_BASE_URL must use http or https (got {raw!r})")
+    return raw.rstrip("/")
 
 
 def is_openrouter(url: str | None = None) -> bool:
-    host = (urlsplit(url or base_url()).hostname or "").lower()
-    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+    parts = urlsplit(url or base_url())
+    host = (parts.hostname or "").lower()
+    return parts.scheme.lower() == "https" and (host == "openrouter.ai" or host.endswith(".openrouter.ai"))
 
 
 def api_key() -> str:

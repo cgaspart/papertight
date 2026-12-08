@@ -8,6 +8,7 @@
 #   backup.sh once       run one backup cycle now (also invoked by cron)
 #   backup.sh check      validate config and exit
 set -euo pipefail
+umask 077
 
 log() {
   printf '%s [backup] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -65,6 +66,19 @@ configure() {
   set +f
   if [ "${#fields[@]}" -ne 5 ]; then
     die "BACKUP_SCHEDULE must have 5 cron fields (got: ${BACKUP_SCHEDULE})"
+  fi
+  local field
+  for field in "${fields[@]}"; do
+    if ! [[ "$field" =~ ^[0-9*/,-]+$ ]]; then
+      die "BACKUP_SCHEDULE contains an invalid cron field: ${field}"
+    fi
+  done
+
+  if ! [[ "$BACKUP_S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
+    die "BACKUP_S3_BUCKET is not a valid bucket name (got: ${BACKUP_S3_BUCKET})"
+  fi
+  if [[ "$BACKUP_S3_ENDPOINT" != https://* ]] && [ "${BACKUP_S3_ALLOW_HTTP:-off}" != "on" ]; then
+    die "BACKUP_S3_ENDPOINT must use https:// (set BACKUP_S3_ALLOW_HTTP=on only for local testing)"
   fi
 
   if [ ! -d "$BACKUP_DATA_DIR" ]; then

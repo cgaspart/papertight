@@ -21,6 +21,7 @@
     <span class="soft">A guest gets a team of their own. An admin joins yours.</span>
   </div>
   <form class="filters" method="post" action="/admin/people/invite">
+    <input type="hidden" name="csrf" value="{{ admin_csrf }}">
     <input type="hidden" name="period" value="{{ period }}">
     <div class="grow"><label for="person-name">Name</label><input id="person-name" name="name" type="text" required maxlength="120" autocomplete="off"></div>
     <div class="grow"><label for="person-email">Email</label><input id="person-email" name="email" type="email" required maxlength="254" autocomplete="off"></div>
@@ -45,6 +46,7 @@
               <td><time>{{ w.created_at.strftime('%Y-%m-%d %H:%M') }}</time></td>
               <td class="actions-cell">
                 <form class="inline" method="post" action="/admin/people/invite">
+                  <input type="hidden" name="csrf" value="{{ admin_csrf }}">
                   <input type="hidden" name="email" value="{{ w.email }}"><input type="hidden" name="period" value="{{ period }}">
                   <input type="hidden" name="ask_name" value="true"><input type="hidden" name="lang" value="{{ w.lang }}">
                   <button type="submit" class="quiet" aria-label="Create invite link for {{ w.email }}">Create invite link</button>
@@ -115,6 +117,7 @@
             <td class="actions-cell">
               {% if p.email %}
                 <form class="inline" method="post" action="/admin/people/link">
+                  <input type="hidden" name="csrf" value="{{ admin_csrf }}">
                   <input type="hidden" name="email" value="{{ p.email }}"><input type="hidden" name="period" value="{{ period }}">
                   <select name="lang" aria-label="Email language for {{ p.email }}"><option value="fr" selected>Français</option><option value="en">English</option></select>
                   <button type="submit" class="quiet">New link</button>
@@ -124,6 +127,7 @@
                 <details>
                   <summary>Plan</summary>
                   <form class="inline" method="post" action="/admin/people/plan">
+                    <input type="hidden" name="csrf" value="{{ admin_csrf }}">
                     <input type="hidden" name="team" value="{{ p.team }}"><input type="hidden" name="period" value="{{ period }}">
                     <select name="plan" aria-label="Plan override for {{ p.team_name }}">
                       <option value="auto" {{ 'selected' if not p.plan_override }}>Follow Polar</option>
@@ -140,6 +144,7 @@
                 <details>
                   <summary>Remove</summary>
                   <form class="inline" method="post" action="/admin/people/remove">
+                    <input type="hidden" name="csrf" value="{{ admin_csrf }}">
                     <input type="hidden" name="team" value="{{ p.team }}"><input type="hidden" name="period" value="{{ period }}">
                     <input type="text" name="typed_name" required placeholder="Type {{ p.team_name }}" aria-label="Type the team's name, {{ p.team_name }}, to remove it">
                     <button type="submit" class="danger">Remove team and its files</button>

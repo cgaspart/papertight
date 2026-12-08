@@ -8,15 +8,17 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 from email.parser import BytesHeaderParser
 from pathlib import Path
 
 from aiosmtpd.controller import Controller
+from psycopg.types.json import Jsonb
 
 from classeur import billing, telemetry, weekly_reply
 from classeur.accounts import user_for_mail_in
-from classeur.db import apply_schema, connect, connect_admin, set_team
+from classeur.db import apply_schema, connect, connect_admin, refuse_default_worker_secrets, set_team
 from classeur.readers import detect_kind
 from classeur.readers.mail import POLICY, attachments_of, mail_in_domain, read_eml_bytes
 from classeur.store import add_file, data_dir
@@ -27,6 +29,10 @@ MAX_DOCUMENTS = 100
 CHECK_SECONDS = 5
 VERIFY_SECONDS = 10
 LIMIT_BYTES = 512 * 1024 * 1024
+MAX_DB_LOOKUPS = 5
+MAX_CONCURRENT_DATA = 4
+RCPT_PER_IP_MINUTE = 120
+RCPT_TRACKED_IPS = 4096
 REASONS = {"a mailbox file inside", "too many parts"}
 REPLY_UNCHECKED = "554 This reply could not be checked. Upload the file on papertight instead."
 
@@ -91,9 +97,32 @@ class Handler:
     def __init__(self, daily_max: int = DAILY_MAX, check_seconds: float = CHECK_SECONDS):
         self.daily_max, self.check_seconds = daily_max, check_seconds
         self.checking = asyncio.Semaphore(1)  # ponytail: one check at a time; more when mail volume asks for it
+        self.db_sem = asyncio.Semaphore(MAX_DB_LOOKUPS)
+        self.data_sem = asyncio.Semaphore(MAX_CONCURRENT_DATA)
         # ponytail: in memory, starts over at restart; a table when the count must survive one
         self.counts: dict[tuple[str, datetime.date], int] = {}
         self._last_day: datetime.date | None = None
+        self._rcpt_by_ip: dict[str, list[float]] = {}
+
+    def _ip_rcpt_limited(self, session) -> bool:
+        peer = getattr(session, "peer", None)
+        ip = peer[0] if isinstance(peer, (tuple, list)) and peer else ""
+        if not ip or ip in ("127.0.0.1", "::1"):
+            return False
+        now = time.monotonic()
+        cutoff = now - 60.0
+        if len(self._rcpt_by_ip) >= RCPT_TRACKED_IPS and ip not in self._rcpt_by_ip:
+            self._rcpt_by_ip = {k: [t for t in v if t > cutoff] for k, v in self._rcpt_by_ip.items()}
+            self._rcpt_by_ip = {k: v for k, v in self._rcpt_by_ip.items() if v}
+            if len(self._rcpt_by_ip) >= RCPT_TRACKED_IPS:
+                return True
+        times = [t for t in self._rcpt_by_ip.get(ip, ()) if t > cutoff]
+        if len(times) >= RCPT_PER_IP_MINUTE:
+            self._rcpt_by_ip[ip] = times
+            return True
+        times.append(now)
+        self._rcpt_by_ip[ip] = times
+        return False
 
     def _key(self, address: str) -> tuple[str, datetime.date]:
         today = datetime.datetime.now(datetime.UTC).date()
@@ -117,6 +146,9 @@ class Handler:
                     del self.counts[key]
 
     async def handle_RCPT(self, server, session, envelope, address, rcpt_options):
+        if self._ip_rcpt_limited(session):
+            log("refused 451, per-IP RCPT rate limit")
+            return "451 Too many recipient checks, try again later"
         local, _, domain = address.rpartition("@")
         parsed = weekly_reply.parse_local(local)
         if not domain or domain.lower() != mail_in_domain() or parsed is None:
@@ -138,7 +170,8 @@ class Handler:
                     return found if sent else None
                 return found if billing.team_has_mail_in_conn(conn, found["team_id"]) else None
         try:
-            user = await asyncio.to_thread(lookup)
+            async with self.db_sem:
+                user = await asyncio.to_thread(lookup)
         except Exception as exc:  # a passing fault must not become a final 5xx that bounces the mail
             log(f"refused 451, lookup failed: {type(exc).__name__}")
             return "451 Temporary problem, try again later"
@@ -165,6 +198,10 @@ class Handler:
         return "250 OK"
 
     async def handle_DATA(self, server, session, envelope):
+        async with self.data_sem:
+            return await self._handle_DATA_inner(server, session, envelope)
+
+    async def _handle_DATA_inner(self, server, session, envelope):
         raw, name, failed = envelope.content, filename_for(envelope.content), False
         nudges = getattr(envelope, "nudges", {})
         try:
@@ -247,6 +284,11 @@ class Handler:
             document_id, created = add_file(conn, raw, name)
             telemetry.record("mail.received", document_id=document_id, bytes=len(raw), created=created)
             if weekly_id is not None:
+                # Tag the document directly from the SMTP +w envelope so Memory A skips extraction even when To/Cc omit +w.
+                conn.execute(
+                    "update documents set parsed = coalesce(parsed, '{}'::jsonb) || %s where id = %s",
+                    [Jsonb({"weekly_reply": weekly_id}), document_id],
+                )
                 reply_id = weekly_reply.record(
                     conn, user, weekly_id, document_id, raw,
                     verified=verified, from_matches_flag=from_matches_flag,
@@ -276,15 +318,25 @@ class Handler:
 
 
 def tls_context(directory: Path, host: str) -> ssl.SSLContext:
-    # ponytail: self-signed, so senders encrypt but cannot verify us; a real certificate when MTA-STS is wanted
-    key, crt = directory / "tls.key", directory / "tls.crt"
-    if not (key.exists() and crt.exists()):
-        directory.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
-                        "-subj", f"/CN={host}", "-keyout", str(key), "-out", str(crt)],
-                       check=True, capture_output=True)
-        key.chmod(0o600)
+    cert_env = os.environ.get("MAIL_IN_TLS_CERT", "").strip()
+    key_env = os.environ.get("MAIL_IN_TLS_KEY", "").strip()
+    if cert_env and key_env:
+        crt, key = Path(cert_env), Path(key_env)
+    else:
+        # Self-signed fallback when no CA certificate is configured via MAIL_IN_TLS_CERT / MAIL_IN_TLS_KEY.
+        key, crt = directory / "tls.key", directory / "tls.crt"
+        if not (key.exists() and crt.exists()):
+            directory.mkdir(parents=True, exist_ok=True)
+            prev_umask = os.umask(0o077)
+            try:
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                                "-subj", f"/CN={host}", "-keyout", str(key), "-out", str(crt)],
+                               check=True, capture_output=True)
+            finally:
+                os.umask(prev_umask)
+            key.chmod(0o600)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(crt, key)
     return context
 
@@ -308,8 +360,10 @@ def main() -> None:
         return
     if not mail_in_domain():
         raise SystemExit("MAIL_IN_DOMAIN is not set")
-    with connect_admin() as admin:
-        apply_schema(admin)
+    refuse_default_worker_secrets()
+    if os.environ.get("DATABASE_ADMIN_URL"):
+        with connect_admin() as admin:
+            apply_schema(admin)
     port = int(os.environ.get("MAIL_IN_PORT", "25"))
     serve(port)
     log(f"receiving for @{mail_in_domain()} on port {port}")

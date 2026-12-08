@@ -4,6 +4,12 @@ data/
 .env.*
 !.env.example
 *.local
+rental_key
+rental_key.pub
+*.key
+*.pem
+id_ed25519*
+id_rsa*
 
 # Python
 __pycache__/
