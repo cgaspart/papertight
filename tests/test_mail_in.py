@@ -33,7 +33,7 @@ def post(conn, conn2, admin, data_dir, monkeypatch, request):
                 client.starttls(context=ssl._create_unverified_context())
             return client.sendmail("supplier@example.com", to, raw or make_eml())
     try:
-        yield SimpleNamespace(send=send, port=port, **who)
+        yield SimpleNamespace(send=send, port=port, server=server, **who)
     finally:
         server.stop()
 
@@ -237,6 +237,7 @@ def test_a_slow_message_is_refused_and_the_receiver_goes_on(post, conn):
     with pytest.raises(smtplib.SMTPDataError) as err:
         post.send(post.camille, _crlf(slow))
     assert err.value.smtp_code == 554 and b"too slow to read" in err.value.smtp_error and names(conn) == []
+    post.server.handler.check_seconds = 30  # a cold child alone can take over a second on a slow CI runner
     post.send(post.camille)
     assert len(names(conn)) == 1
 

@@ -49,7 +49,8 @@ def test_home_adds_up_the_invoices_you_sent_and_tells_paid_from_waiting(client, 
     resolve_all(conn)
 
     page = client.get("/api/overview").json()
-    assert set(page) == {"since", "totals", "months", "waiting", "upcoming", "statements", "missing", "changes_waiting"}
+    assert set(page) == {"since", "totals", "months", "waiting", "upcoming", "statements", "missing", "changes_waiting",
+                         "suggested_matches"}
     first = TODAY.year * 12 + TODAY.month - 12
     assert page["since"] == f"{first // 12}-{first % 12 + 1:02d}-01" and page["statements"] is True
     assert page["totals"] == [{"currency": "EUR", "invoiced": 1500.0, "paid": 1000.0},

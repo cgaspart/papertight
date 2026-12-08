@@ -334,6 +334,7 @@ def test_a_fresh_mail_to_the_tagged_address_with_a_signed_to_is_filed(post, admi
 
 def test_a_reply_to_a_preview_files_and_gets_its_confirmation(post, admin, conn, monkeypatch):
     from classeur import emails, nudges
+    monkeypatch.setenv("TELEMETRY_FULL_TEAMS", "1")  # preview is for the owner's team only
     sent = []
     monkeypatch.setattr(emails, "send_logged_with_id", lambda kind, to, subject, *a, **kw: sent.append(
         (subject, kw)) or ("sent", f"re_{len(sent)}"))

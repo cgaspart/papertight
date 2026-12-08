@@ -75,9 +75,11 @@ _INSTANCE_SETTINGS = _instance_settings()
 @pytest.fixture(autouse=True)
 def _code_defaults(monkeypatch):
     """Tests start from the code's defaults, not from the instance's .env: inside the containers Compose sets
-    NOINDEX=on, LOCAL_OCR=on, the LLM endpoint and the rest, which CI does not. A test sets what it needs."""
+    NOINDEX=on, LOCAL_OCR=on, the LLM endpoint and the rest, which CI does not. A test sets what it needs. Telemetry
+    is the exception: it is on, since many tests check what was recorded."""
     for name in _INSTANCE_SETTINGS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DEMO_TELEMETRY", "on")  # many tests read the events; it is written to a per-test DATA_DIR
 
 
 @pytest.fixture(autouse=True)

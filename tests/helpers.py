@@ -164,10 +164,11 @@ def answer_party(p: dict, role: str, ref: int | None) -> dict:
             "identifiers": {**NO_IDS, **p.get("identifiers", {})}}
 
 
-def invoice_answer(seller: dict, buyer: dict, gross=1234.56, currency="EUR", number="F-2026-117", when="2026-11-20") -> dict:
+def invoice_answer(seller: dict, buyer: dict, gross=1234.56, currency="EUR", number="F-2026-117", when="2026-11-20",
+                   net=1028.80, tax=205.76) -> dict:
     return {"type": "invoice", "occurred_at": when, "summary": "An invoice.",
             "parties": [answer_party(seller, "seller", 2), answer_party(buyer, "buyer", 3)],
-            "amounts": {"net": 1028.80, "tax": 205.76, "gross": gross, "currency": currency},
+            "amounts": {"net": net, "tax": tax, "gross": gross, "currency": currency},
             "fields": {"number": number},
             "facts": [{"subject": seller["name"], "predicate": "payment_due", "object": buyer["name"], "value": "due",
                        "happens_at": "2026-12-15", "ref": 5}],

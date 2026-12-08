@@ -199,7 +199,8 @@ def test_unambiguous_fx_card_payments_auto_match_when_label_quotes_exact_foreign
     l_vast2 = _line(conn, -22.95, "2026-11-25", "ПОС плащане 25.00 USD AB12CDEF VAST.AI* QR56ST7 VAST.AI", currency="EUR")
     assert match_payments(conn) == 3
     assert set(_paid(conn)) == {(inv_twilio, l_twilio), (inv_vast1, l_vast1), (inv_vast2, l_vast2)}
-    statuses = dict(conn.execute("select invoice_id, payment_status from invoice_payments").fetchall())
+    statuses = {r["invoice_id"]: r["payment_status"]
+                for r in conn.execute("select invoice_id, payment_status from invoice_payments")}
     assert statuses[inv_twilio] == statuses[inv_vast1] == statuses[inv_vast2] == "paid"
     ev = conn.execute(
         "select bank_allocated, bank_currency, invoice_amount, invoice_currency from payment_evidence where invoice_id = %s",

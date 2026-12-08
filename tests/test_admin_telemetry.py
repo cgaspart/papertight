@@ -144,6 +144,7 @@ def test_anonymous_browser_errors_stop_at_the_hourly_cap(client, anon, data_dir,
     from classeur import web_telemetry
 
     monkeypatch.setenv("DEMO_TELEMETRY", "on")
+    monkeypatch.setenv("TELEMETRY_FULL_TEAMS", "1")  # the signed-in report keeps its message
     monkeypatch.setattr(web_telemetry, "ANON_BROWSER_PER_HOUR", 2)
     monkeypatch.setattr(web_telemetry, "_anon_times", deque())
     monkeypatch.setattr(web_telemetry, "_anon_warned_until", 0.0)
@@ -175,10 +176,10 @@ def test_built_frontend_reports_errors_even_without_preview_client(anon, tmp_pat
     monkeypatch.setenv("DEMO_TELEMETRY", "on")
     monkeypatch.setenv("WEB_DIST", str(tmp_path))
     (tmp_path / "index.html").write_text("<!doctype html><html><head></head><body></body></html>")
-    assert 'src="/telemetry-browser.js"' in anon.get("/chat").text
+    assert 'src="/telemetry-browser.js?v=' in anon.get("/chat").text
     assert "unhandledrejection" in anon.get("/telemetry-browser.js").text
     monkeypatch.setenv("DEMO_TELEMETRY", "off")
-    assert 'src="/telemetry-browser.js"' not in anon.get("/chat").text
+    assert "/telemetry-browser.js" not in anon.get("/chat").text
 
 
 def test_expired_events_are_removed_even_when_capture_is_paused(data_dir, monkeypatch):
