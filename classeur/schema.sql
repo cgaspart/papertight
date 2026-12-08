@@ -5,6 +5,13 @@ create extension if not exists vector;
 create extension if not exists pg_trgm;
 create extension if not exists btree_gin;
 
+-- The app's and the workers' login, made first: grants further down name it, and a fresh server has no such role.
+-- Roles are shared by every database on the server, so the app and the tests may both get here at once. Its password
+-- is set by db.apply_schema.
+do $$ begin
+  create role classeur_app login nosuperuser noinherit nocreatedb nocreaterole nobypassrls;
+exception when duplicate_object then null; end $$;
+
 -- Every file, and every file inside a file (email attachment, message in an .mbox).
 create table if not exists documents (
   id               bigserial primary key,
@@ -778,11 +785,6 @@ do $$ declare c name; begin
 end $$;
 create unique index if not exists documents_team_sha256 on documents (team_id, sha256);
 
--- The app's and the workers' login. Roles are shared by every database on the server, so the app and the tests may
--- both get here at once. Its password is set by db.apply_schema.
-do $$ begin
-  create role classeur_app login nosuperuser noinherit nocreatedb nocreaterole nobypassrls;
-exception when duplicate_object then null; end $$;
 grant select, insert, update, delete on documents, elements, jobs, entities, records, facts, links, corrections,
   correction_proposals, correction_conflicts, payment_confirmations, translations to classeur_app;
 grant select on current_facts, payment_evidence, invoice_payments, overlapping_bank_lines to classeur_app;
