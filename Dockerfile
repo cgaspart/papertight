@@ -6,7 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 LABEL org.opencontainers.image.title="papertight" \
       org.opencontainers.image.description="Open-source AI document workspace for invoices, contracts, bank statements and scans. Hosted version at https://papertight.app" \
       org.opencontainers.image.url="https://papertight.app" \
