@@ -1,8 +1,34 @@
-# papertight
+<p align="center">
+  <a href="https://papertight.app"><img src="web/public/og.jpg" alt="papertight. Drop in your paperwork. Ask it anything." width="720"></a>
+</p>
 
-papertight is an open-source, self-hosted document workspace for freelancers and small teams. Upload invoices, bank statements, contracts, emails, spreadsheets, and scans. It reads them into structured records you can browse and query, links bank payments to invoices, builds downloadable Excel reconciliations, and answers questions with one-click citations back to the original passages.
+<h1 align="center">papertight</h1>
 
-[Quick start](#quick-start) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Configuration](#configuration) · [Development](#development) · [License](#license)
+<p align="center">
+  <strong>The open-source AI document workspace for freelancers and small businesses.</strong><br>
+  Drop in invoices, contracts, bank statements, emails and scans. Ask anything, and every answer opens the exact line.
+</p>
+
+<p align="center">
+  <a href="https://papertight.app"><img alt="Hosted version on papertight.app" src="https://img.shields.io/badge/hosted%20version-papertight.app-3b82f6"></a>
+  <a href="https://papertight.app/demo"><img alt="Live demo, no sign-up" src="https://img.shields.io/badge/live%20demo-no%20sign--up-22c55e"></a>
+  <a href="https://github.com/cgaspart/papertight/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cgaspart/papertight/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
+</p>
+
+<p align="center">
+  <a href="https://papertight.app"><strong>Hosted version</strong></a> ·
+  <a href="https://papertight.app/demo">Live demo</a> ·
+  <a href="#quick-start">Self-host</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+> [!TIP]
+> **Rather not run a server?** The hosted version is available at **[papertight.app](https://papertight.app)**: the same papertight, run for you in the EU, with updates, backups, GPU OCR and a personal mail-in address handled. Free to start, no card needed. Try the [live demo](https://papertight.app/demo) first, no sign-up required.
+
+papertight is an open-source, self-hosted document workspace. Upload invoices, bank statements, contracts, emails, spreadsheets and scans. It reads them into structured records you can browse and query, links bank payments to invoices, builds downloadable Excel reconciliations, and answers questions with one-click citations back to the original passages. It runs on your own server with Docker Compose, and can run fully local (CPU OCR, local embeddings, and a local LLM through Ollama or vLLM).
 
 ![The papertight home screen with a file drop target, chat prompt, and recently added documents](docs/screenshots/home.png)
 
@@ -22,6 +48,19 @@ papertight is an open-source, self-hosted document workspace for freelancers and
 - **Data**: Excel (`.xlsx`, `.xlsm`, `.xls`), CSV, and JSON.
 - **Mail**: EML messages and MBOX archives, with supported attachments filed automatically.
 - **Scans and images**: Scanned PDF pages without a text layer, PNG, JPEG, and WebP (via local CPU OCR or optional GPU OCR).
+
+## Hosted or self-hosted?
+
+| | [papertight.app](https://papertight.app) (hosted) | Self-hosted (this repository) |
+|---|---|---|
+| **Setup** | Sign up in a minute | Docker Compose on your own server |
+| **Updates, backups, OCR** | Handled for you, GPU OCR included | You run them (CPU OCR works out of the box) |
+| **Email in** | A personal `@in.papertight.app` address (paid plans) | Your own domain with the `mail-in` profile |
+| **AI models** | Zero-data-retention models, included | Any OpenAI-compatible endpoint, including local Ollama or vLLM |
+| **Where data lives** | Encrypted, hosted in the EU | Wherever you run it |
+| **Price** | Free to start, no card | Free under AGPL-3.0, you pay your own server and LLM |
+
+Both run the same core application: papertight.app adds hosting, billing and support around the code in this repository.
 
 ## Quick start
 
@@ -179,6 +218,29 @@ Backend suite (against a disposable `classeur_test` database, with the developme
 docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker python -m pytest -q tests
 ```
 
+## FAQ
+
+### What is papertight?
+papertight is an AI document workspace for freelancers and small businesses. It reads invoices, quotes, contracts, receipts, bank statements, spreadsheets and emails, files them as structured records, matches bank payments to invoices, and answers questions in plain language with citations that open the exact passage.
+
+### Is papertight open source?
+Yes. The full application (backend, workers and web app) is released under the GNU AGPL-3.0 in this repository.
+
+### Is there a hosted version?
+Yes, at [papertight.app](https://papertight.app). It is free to start with no card, and runs the same core application, managed for you and hosted in the EU. A [live demo](https://papertight.app/demo) needs no sign-up.
+
+### Can it run without sending documents to a cloud AI?
+Yes. OCR (Docling on CPU) and search embeddings (Harrier through llama.cpp) already run locally. Point `LLM_BASE_URL` at Ollama or vLLM and no document leaves your server.
+
+### How is it different from uploading files to ChatGPT or Claude?
+A chat assistant works from the files you hand it in one conversation. papertight reads every document once and keeps it: each client and supplier gets a page, bank transfers are matched to invoices, corrections hold when documents are re-read, and every answer cites its source. You can also connect Claude, ChatGPT or another MCP client to your workspace, read-only.
+
+### Which files does it read?
+PDF, Word, Pages, PowerPoint, HTML, Markdown, text, Factur-X and ZUGFeRD e-invoices, Excel, CSV, JSON, EML and MBOX email (attachments included), and scanned PDFs or photos through OCR. See [Supported files](#supported-files).
+
+### What do I need to self-host it?
+Docker with Compose and an OpenAI-compatible LLM (OpenRouter, OpenAI, Ollama or vLLM). No GPU is needed: scans are read on CPU, and on-demand GPU OCR is optional.
+
 ## Further reading
 
 - [JSON API reference](docs/api.md)
@@ -189,3 +251,13 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker py
 ## License
 
 papertight is licensed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)).
+
+---
+
+<p align="center">
+  <a href="https://papertight.app"><strong>papertight.app</strong></a>, the hosted version ·
+  <a href="https://papertight.app/demo">Live demo</a> ·
+  <a href="https://www.producthunt.com/posts/papertight">Product Hunt</a> ·
+  <a href="https://www.instagram.com/papertight/">Instagram</a>
+</p>
+<p align="center"><sub>papertight (papertight.app) is independent and not affiliated with papertight.com.</sub></p>

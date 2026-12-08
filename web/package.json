@@ -2,6 +2,14 @@
   "name": "web",
   "private": true,
   "version": "0.0.0",
+  "description": "papertight web app: the open-source AI document workspace for invoices, contracts, bank statements and scans. Hosted version at https://papertight.app",
+  "homepage": "https://papertight.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cgaspart/papertight.git",
+    "directory": "web"
+  },
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

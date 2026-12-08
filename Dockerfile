@@ -7,6 +7,12 @@ COPY web/ ./
 RUN npm run build
 
 FROM python:3.12-slim
+LABEL org.opencontainers.image.title="papertight" \
+      org.opencontainers.image.description="Open-source AI document workspace for invoices, contracts, bank statements and scans. Hosted version at https://papertight.app" \
+      org.opencontainers.image.url="https://papertight.app" \
+      org.opencontainers.image.source="https://github.com/cgaspart/papertight" \
+      org.opencontainers.image.documentation="https://github.com/cgaspart/papertight#readme" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 openssh-client \
     && rm -rf /var/lib/apt/lists/*

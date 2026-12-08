@@ -10,6 +10,7 @@
 - Invite-only default (`ALLOW_SIGNUPS=off`) and `/api/auth/config` so self-hosted UI only shows configured sign-in methods.
 - Ready-to-run self-hosted `docker-compose.yml` with opt-in profiles (`gpu-ocr`, `mail-in`, `mcp`, `xlsx-sandbox`, `backup`) and `docker-compose.dev.yml` for local development.
 - GitHub Actions CI covering frontend lint/build/tests, backend pytest with PostgreSQL + pgvector, and Docker image build verification.
+- README branding: hosted-version callout (papertight.app), hosted vs. self-hosted comparison, FAQ, and OCI image labels.
 
 ### Security
 - Replaced third-party non-OSI UI components with clean in-house AGPL-3.0 components.
@@ -22,6 +23,7 @@
 - The app refuses to start on the default Postgres superuser password once `PUBLIC_HOSTS` is set.
 
 ### Fixed
+- The schema creates the `classeur_app` login before granting to it, so a fresh PostgreSQL server no longer fails on the first start.
 - Off OpenRouter, chat and extraction wait for `CHAT_MODEL` instead of sending OpenRouter model ids to the endpoint.
 - `APP_URL` now drives invite, password reset, Google redirect and OAuth issuer URLs.
 - SMTP mail carries `Date` and `Message-ID` headers.

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Using the hosted version (papertight.app)?
+    url: https://papertight.app/legal
+    about: Account, billing and hosted-service questions go to papertight.app support, not this tracker.
+  - name: Report a security vulnerability
+    url: https://github.com/cgaspart/papertight/security/advisories/new
+    about: Please report vulnerabilities privately, as described in SECURITY.md.
