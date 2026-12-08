@@ -423,7 +423,7 @@ def test_headers_origin_malformed_urls_sourcemap_and_telemetry_scrub(anon, clien
     assert "sourcesContent" not in r_map.text
 
     # Action tokens under /w/ and /api/w/ are scrubbed from telemetry.
-    scrubbed = telemetry.scrub("clicked https://example.test/api/w/secretTok123 and /w/otherTok456")
+    scrubbed = telemetry._scrub("clicked https://example.test/api/w/secretTok123 and /w/otherTok456", ())
     assert "secretTok123" not in scrubbed and "otherTok456" not in scrubbed
 
     # OAuth IP filter rejects multicast.

@@ -160,6 +160,7 @@ def sign_in(conn: Connection, email: str, password: str) -> int:
     """The person's id, or WrongPassword. After MAX_WRONG wrong passwords in a row nobody signs in to that account
     for LOCK_MINUTES, the right password included."""
     addr = email.strip().lower()
+    auth_error: WrongPassword | None = None
     with conn.transaction():
         row = conn.execute(
             """select id, team_id, password_hash, failed_logins, locked_until > now() as locked
@@ -167,8 +168,14 @@ def sign_in(conn: Connection, email: str, password: str) -> int:
             [addr],
         ).fetchone()
         if row is not None:
-            _verify_user_password(conn, row, password)
-            return row["id"]
+            try:
+                _verify_user_password(conn, row, password)
+                return row["id"]
+            except WrongPassword as exc:
+                # Let the transaction commit the updated failed_logins / locked_until before re-raising.
+                auth_error = exc
+    if auth_error is not None:
+        raise auth_error
     _verify_user_password(conn, None, password)
     raise AssertionError("unreachable")
 
