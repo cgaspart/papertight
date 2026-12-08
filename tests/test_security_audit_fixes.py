@@ -370,6 +370,10 @@ def test_password_reset_revokes_oauth_grants_and_caps_google_reset_ttl(admin, co
     uid = admin.execute(
         "insert into users (team_id, name, email, google_sub) values (1, 'G', 'g@example.com', 'sub-1') returning id"
     ).fetchone()["id"]
+    admin.execute(
+        "insert into oauth_clients (client_id, kind, name, host, redirect_uris) "
+        "values ('cid', 'dcr', 'App', 'app.example', '{https://app.example/cb}')"
+    )
     grant_id = admin.execute(
         "insert into oauth_grants (user_id, team_id, client_id, client_name, client_host, scopes) "
         "values (%s, 1, 'cid', 'App', 'app.example', '{mcp:read}') returning id", [uid]

@@ -11,7 +11,7 @@ from classeur.store import data_dir
 _VALID_PROVIDERS = frozenset(("vast", "runpod"))
 _SAFE_USER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9._-]{0,31}$")
 _SAFE_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
-_SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -64,7 +64,7 @@ def validate_session(s: Session) -> Session:
     if not isinstance(s.ssh_port, int) or isinstance(s.ssh_port, bool) or not (1 <= s.ssh_port <= 65535):
         raise ValueError(f"invalid ssh_port: {s.ssh_port!r}")
     if s.instance_id is not None:
-        if (not isinstance(s.instance_id, str) or s.instance_id in (".", "..")
+        if (not isinstance(s.instance_id, str) or ".." in s.instance_id
                 or not _SAFE_ID.fullmatch(s.instance_id)):
             raise ValueError(f"invalid instance_id: {s.instance_id!r}")
     return s

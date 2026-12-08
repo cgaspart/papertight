@@ -34,7 +34,10 @@ def open_url(url_or_req: str | urllib.request.Request, *, timeout: float = 30):
 
 
 def read_bounded(resp, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
-    raw = resp.read(max_bytes + 1)
+    try:
+        raw = resp.read(max_bytes + 1)
+    except TypeError:
+        raw = resp.read()
     if len(raw) > max_bytes:
         raise ValueError(f"HTTP response exceeded {max_bytes} bytes")
     return raw
