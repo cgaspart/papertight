@@ -219,6 +219,8 @@ def sheet_grid(path: Path, sheet: str, method: str) -> list[list] | None:
             return None
         ws = book.sheet_by_name(sheet)
         return [[_xls_value(ws.cell(r, c), book.datemode) for c in range(ws.ncols)] for r in range(ws.nrows)]
+    from classeur.readers.sheets import check_xlsx_zip
+    check_xlsx_zip(data)
     book = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     try:
         if sheet not in book.sheetnames:

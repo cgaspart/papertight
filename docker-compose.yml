@@ -16,9 +16,8 @@
 
 x-env: &env
   DATABASE_URL: postgresql://classeur_app:${APP_DB_PASSWORD:-app}@db:5432/classeur
-  DATABASE_ADMIN_URL: postgresql://classeur:${POSTGRES_PASSWORD:-classeur}@db:5432/classeur
-  AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
   DATA_DIR: /data
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB-100}
   PUBLIC_HOSTS: ${PUBLIC_HOSTS-}
   APP_URL: ${APP_URL-}
   NOINDEX: ${NOINDEX-on}
@@ -60,7 +59,9 @@ x-env: &env
   POLAR_PRODUCT_FOUNDING: ${POLAR_PRODUCT_FOUNDING-}
 
 x-gpu-env: &gpu-env
+  GPU_STATE_DIR: /gpu-state
   GPU_MAX_PRICE: ${GPU_MAX_PRICE-}
+  GPU_MAX_COUNT: ${GPU_MAX_COUNT-4}
   GPU_TYPES: ${GPU_TYPES-RTX 3090}
   GPU_TIER: ${GPU_TIER-on-demand}
   GPU_ENGINE: ${GPU_ENGINE-paddleocr-vl}
@@ -75,7 +76,11 @@ x-python: &python
   build: .
   environment: *env
   volumes: ["data:/data", "hf-cache:/root/.cache"]
-  depends_on: {db: {condition: service_healthy}}
+  depends_on:
+    db: {condition: service_healthy}
+    migrate: {condition: service_completed_successfully}
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
   init: true
 
@@ -87,8 +92,24 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-classeur}
       POSTGRES_DB: classeur
     volumes: ["pgdata:/var/lib/postgresql/data"]
+    mem_limit: ${DB_MEM_LIMIT:-4g}
     healthcheck: {test: ["CMD", "pg_isready", "-U", "classeur"], interval: 2s, retries: 30}
     restart: unless-stopped
+
+  migrate:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://classeur_app:${APP_DB_PASSWORD:-app}@db:5432/classeur
+      DATABASE_ADMIN_URL: postgresql://classeur:${POSTGRES_PASSWORD:-classeur}@db:5432/classeur
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
+      PUBLIC_HOSTS: ${PUBLIC_HOSTS-}
+      MCP_ENABLED: ${MCP_ENABLED-off}
+      SQL_SANDBOX_SECRET: ${SQL_SANDBOX_SECRET-}
+    command: ["python", "-m", "classeur.db", "migrate"]
+    depends_on: {db: {condition: service_healthy}}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
 
   embed:
     # llama.cpp server (arm64/amd64, pinned by digest) serving Microsoft Harrier Q8_0 GGUF.
@@ -98,13 +119,19 @@ services:
       - |
         REV=f9b9dc8d367d443f2479d27aa5d8d2850c0774ee
         GGUF="/models/harrier-oss-v1-0.6b-$$REV-q8_0.gguf"
+        SHA=9a664cf7cc102c7b6e20603a9ee9d16e6fb47976fd457a106e6f4a111d74fa60
         if [ ! -f "$$GGUF" ]; then
           SRC=$$(python3 -c "from huggingface_hub import snapshot_download; print(snapshot_download('microsoft/harrier-oss-v1-0.6b', revision='$$REV'))")
           python3 /app/convert_hf_to_gguf.py "$$SRC" --outtype q8_0 --outfile "$$GGUF.tmp"
+          echo "$$SHA  $$GGUF.tmp" | sha256sum -c -
           mv "$$GGUF.tmp" "$$GGUF"
+        else
+          echo "$$SHA  $$GGUF" | sha256sum -c -
         fi
         exec /app/llama-server -m "$$GGUF" --embeddings --pooling last --host 0.0.0.0 --port 80 -c 4096 -b 4096 -ub 4096 --alias harrier
     volumes: ["hf-cache:/root/.cache", "embed-models:/models"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck: {test: ["CMD", "curl", "-sf", "http://127.0.0.1:80/health"], interval: 5s, retries: 360}
     restart: unless-stopped
 
@@ -112,6 +139,8 @@ services:
     <<: *python
     environment:
       <<: [*env, *gpu-env]
+      DATABASE_ADMIN_URL: postgresql://classeur:${POSTGRES_PASSWORD:-classeur}@db:5432/classeur
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
       LLM_API_KEY: ${LLM_API_KEY-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY-}
       MAIL_FROM: ${MAIL_FROM-}
@@ -141,7 +170,7 @@ services:
       FOUNDING_SEATS: ${FOUNDING_SEATS-25}
     command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--timeout-graceful-shutdown", "5"]
     ports: ["${APP_BIND:-127.0.0.1:8000}:8000"]
-    volumes: ["data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]
+    volumes: ["data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs", "gpu-state:/gpu-state:ro"]
     networks: [default, sandbox]
 
   worker:
@@ -159,13 +188,21 @@ services:
   embed-worker:
     <<: *python
     command: ["python", "-m", "classeur.search", "watch"]
-    depends_on: {db: {condition: service_healthy}, embed: {condition: service_healthy}}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+      embed: {condition: service_healthy}
 
   # --- Optional profiles ---
 
   mail:
     <<: *python
     profiles: ["mail-in"]
+    environment:
+      <<: *env
+      MAIL_IN_TLS_CERT: ${MAIL_IN_TLS_CERT-}
+      MAIL_IN_TLS_KEY: ${MAIL_IN_TLS_KEY-}
+    volumes: ["data:/data"]
     command: ["python", "-m", "classeur.mail_in"]
     ports: ["${MAIL_IN_PORT:-25}:25"]
     mem_limit: 1g
@@ -181,7 +218,7 @@ services:
     environment:
       <<: [*env, *gpu-env]
       VAST_API_KEY: ${VAST_API_KEY-}
-    volumes: ["data:/data", "hf-cache:/root/.cache", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
+    volumes: ["data:/data", "hf-cache:/root/.cache", "gpu-state:/gpu-state", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
     command: ["python", "-m", "classeur.ocr_worker"]
 
   gpu:
@@ -190,7 +227,7 @@ services:
     environment:
       <<: [*env, *gpu-env]
       VAST_API_KEY: ${VAST_API_KEY-}
-    volumes: ["data:/data", "hf-cache:/root/.cache", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
+    volumes: ["data:/data", "hf-cache:/root/.cache", "gpu-state:/gpu-state", "${RENTAL_SSH_KEY:-./rental_key}:/run/secrets/rental_key:ro"]
     entrypoint: ["python", "-m", "classeur.gpu"]
     restart: "no"
 
@@ -200,7 +237,7 @@ services:
     network_mode: none
     ipc: none
     read_only: true
-    tmpfs: ["/tmp:size=1g,mode=0711,nosuid,nodev"]
+    tmpfs: ["/tmp:size=1g,mode=0711,noexec,nosuid,nodev"]
     volumes: ["xlsx-jobs:/jobs"]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, KILL]
@@ -229,12 +266,16 @@ services:
     memswap_limit: 512m
     pids_limit: 64
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs: ["/cache:size=256m,noexec,nosuid,nodev,uid=10001,gid=10001", "/tmp:size=32m,noexec,nosuid,nodev"]
     restart: unless-stopped
 
   backup:
     build: ./docker/backup
     profiles: ["backup"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       PGHOST: db
       PGUSER: classeur
@@ -258,6 +299,7 @@ services:
 volumes:
   pgdata: {}
   data: {}
+  gpu-state: {}
   hf-cache: {}
   embed-models: {}
   xlsx-jobs: {driver: local, driver_opts: {type: tmpfs, device: tmpfs, o: "size=1g,mode=0700"}}

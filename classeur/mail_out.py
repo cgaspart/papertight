@@ -10,6 +10,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 import json
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -18,15 +19,32 @@ import urllib.error
 import urllib.request
 from uuid import uuid4
 
+from classeur.http import open_url, read_bounded
+
 DEFAULT_FROM = "papertight <hello@localhost>"
+_CTRL_HEADER = re.compile(r"[\r\n\x00-\x1f\x7f]+")
+_RESERVED_HEADERS = frozenset(("from", "to", "subject", "reply-to", "cc", "bcc"))
+
+
+def _clean_header(value: str) -> str:
+    return _CTRL_HEADER.sub(" ", str(value or "")).strip()
+
+
+def _safe_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        ck = _clean_header(k)
+        if ck and ck.lower() not in _RESERVED_HEADERS:
+            clean[ck] = _clean_header(v)
+    return clean
 
 
 def mail_from() -> str:
-    return os.environ.get("MAIL_FROM", "").strip() or DEFAULT_FROM
+    return _clean_header(os.environ.get("MAIL_FROM", "").strip() or DEFAULT_FROM)
 
 
 def mail_reply_to() -> str:
-    return (os.environ.get("MAIL_REPLY_TO") or os.environ.get("SUPPORT_EMAIL") or "").strip()
+    return _clean_header((os.environ.get("MAIL_REPLY_TO") or os.environ.get("SUPPORT_EMAIL") or "").strip())
 
 
 def smtp_configured() -> bool:
@@ -51,14 +69,13 @@ def _send_smtp(to: str, subject: str, text: str, html: str | None, *,
 
     msg = EmailMessage()
     msg["From"] = mail_from()
-    msg["To"] = to
-    msg["Subject"] = subject
-    rt = reply_to if reply_to is not None else mail_reply_to()
+    msg["To"] = _clean_header(to)
+    msg["Subject"] = _clean_header(subject)
+    rt = _clean_header(reply_to) if reply_to is not None else mail_reply_to()
     if rt:
         msg["Reply-To"] = rt
-    for k, v in (headers or {}).items():
-        if k.lower() not in ("from", "to", "subject", "reply-to"):
-            msg[k] = v
+    for k, v in _safe_headers(headers).items():
+        msg[k] = v
     # Relays often leave these to the client: without them Gmail and others spam-file or reject the message.
     if "Date" not in msg:
         msg["Date"] = formatdate(localtime=False, usegmt=True)
@@ -96,24 +113,25 @@ def send(to: str, subject: str, text: str, html: str | None = None, *,
     key = os.environ.get("RESEND_API_KEY", "").strip()
     if not key:
         return None
-    body: dict = {"from": mail_from(), "to": [to], "subject": subject, "text": text}
+    body: dict = {"from": mail_from(), "to": [_clean_header(to)], "subject": _clean_header(subject), "text": text}
     if html:
         body["html"] = html
-    rt = reply_to if reply_to is not None else mail_reply_to()
+    rt = _clean_header(reply_to) if reply_to is not None else mail_reply_to()
     if rt:
         body["reply_to"] = rt
-    if headers:
-        body["headers"] = headers
+    safe_hdrs = _safe_headers(headers)
+    if safe_hdrs:
+        body["headers"] = safe_hdrs
     req_headers = {
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
         "User-Agent": "papertight",
     }
     if idempotency_key:
-        req_headers["Idempotency-Key"] = idempotency_key
+        req_headers["Idempotency-Key"] = _clean_header(idempotency_key)
     req = urllib.request.Request("https://api.resend.com/emails", data=json.dumps(body).encode(), headers=req_headers)
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.load(r)["id"]
+        with open_url(req, timeout=10) as r:
+            return json.loads(read_bounded(r))["id"]
     except urllib.error.HTTPError as e:
         if e.code != 429:
             raise
@@ -122,8 +140,8 @@ def send(to: str, subject: str, text: str, html: str | None = None, *,
         except ValueError:
             wait = 1.0
         time.sleep(wait)
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.load(r)["id"]
+    with open_url(req, timeout=10) as r:
+        return json.loads(read_bounded(r))["id"]
 
 
 if __name__ == "__main__":

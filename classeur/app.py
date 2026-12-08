@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager, suppress
@@ -48,7 +49,7 @@ from classeur.payments import (PaymentError, confirm_payment, dismiss_payment_su
 from classeur.queue import enqueue
 from classeur.readers.mail import mail_in_domain
 from classeur.resolve import LOCK, resolve_all
-from classeur.store import add_file, delete_document, file_path, get_document
+from classeur.store import UploadTooLargeError, add_file, delete_document, file_path, get_document
 from classeur.web_telemetry import RequestTelemetry, browser_event, route_name
 
 LOCAL_HOSTS = ["localhost", "127.0.0.1"]
@@ -83,6 +84,25 @@ def _scrub_telemetry() -> None:
         print(f"telemetry scrub failed: {type(exc).__name__}", flush=True)
 
 
+def _run_maintenance() -> None:
+    try:
+        with connect_admin() as admin:
+            usage.release_held(admin)
+    except Exception as exc:
+        telemetry.record_exception("usage.release_failed", exc)
+    try:
+        with connect_admin() as admin:
+            exports.purge_expired(admin)
+    except Exception as exc:
+        telemetry.record_exception("export.purge_failed", exc)
+
+
+async def _maintenance_loop() -> None:
+    while True:
+        await asyncio.sleep(30)
+        await asyncio.to_thread(_run_maintenance)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     refuse_default_secrets()
@@ -102,11 +122,12 @@ async def lifespan(app: FastAPI):
     roll_up = asyncio.create_task(admin_business.roll_up_daily())
     prune = asyncio.create_task(telemetry.prune_periodically())
     weekly_loop = asyncio.create_task(weekly.run_forever())
+    maintenance = asyncio.create_task(_maintenance_loop())
     try:
         async with mcp_server.running():
             yield
     finally:
-        for task in (roll_up, prune, weekly_loop, scrub):
+        for task in (roll_up, prune, weekly_loop, maintenance, scrub):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -121,10 +142,19 @@ def allowed_hosts() -> list[str]:
 
 
 def _our_page(origin: str, request: Request) -> bool:
-    """The page that sent this is ours: served from the address the request came to (port included, so another
-    program on localhost is another site), or from one of PUBLIC_HOSTS on its usual port."""
-    page = urlsplit(origin).netloc.lower()
-    return page == request.headers.get("host", "").lower() or page in allowed_hosts()[len(LOCAL_HOSTS):]
+    """The page that sent this is ours: served from PUBLIC_HOSTS over HTTPS, or from the exact local host/scheme/port
+    the request arrived on (so another program on localhost or plain HTTP against an HTTPS origin is refused)."""
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    orig_scheme = parts.scheme.lower()
+    if orig_scheme not in ("http", "https"):
+        return False
+    page = parts.netloc.lower()
+    if page in allowed_hosts()[len(LOCAL_HOSTS):]:
+        return orig_scheme == "https"
+    return page == request.headers.get("host", "").lower() and orig_scheme == request.url.scheme.lower()
 
 
 # Machine clients (MCP, OAuth) post from anywhere and carry their own credentials, so no cross-site check; browser-based
@@ -169,14 +199,15 @@ async def refuse_other_hosts_and_cross_site_writes(request: Request, call_next):
         _cors(response, cors)
     if path == "/mcp" or path.startswith("/oauth/"):
         response.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/") or path == "/gpu":
+        response.headers.setdefault("Cache-Control", "private, no-store")
     if build := web_build():  # an open tab that sees another build reloads at its next page (web/src/lib/api.ts)
         response.headers["X-Papertight-Build"] = build
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     response.headers.setdefault("X-Frame-Options", "DENY")
-    if (request.url.hostname not in LOCAL_HOSTS
-            and (request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https")):
+    if request.url.hostname not in LOCAL_HOSTS and request.url.scheme == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
     return response
 
@@ -492,20 +523,61 @@ def first_visit(request: Request, conn=Depends(db)):
     return _session(accounts.session_user(conn, request.state.user["id"]))
 
 
+# Limit concurrent scrypt verifications so unauthenticated bursts cannot OOM or starve the sync threadpool.
+_SCRYPT_SEM = threading.BoundedSemaphore(6)
+_LOGIN_PER_NET_15M = 30
+_FORGOT_PER_NET_HOUR = 15
+_RATE_LOCK = threading.Lock()
+_RATE_MAX_KEYS = 10_000
+_login_by_net: dict[str, list[float]] = {}
+_forgot_by_net: dict[str, list[float]] = {}
+
+
+def _consume_net_slot(table: dict[str, list[float]], ip: str, window_s: float, cap: int) -> bool:
+    net = _net_key(ip)
+    if net is None:
+        return True
+    now = time.monotonic()
+    cutoff = now - window_s
+    with _RATE_LOCK:
+        if len(table) >= _RATE_MAX_KEYS and net not in table:
+            for stale in [k for k, ts in table.items() if not ts or ts[-1] <= cutoff]:
+                del table[stale]
+            if len(table) >= _RATE_MAX_KEYS:
+                oldest = min(table, key=lambda k: table[k][-1] if table[k] else 0.0)
+                del table[oldest]
+        recent = [t for t in table.get(net, ()) if t > cutoff]
+        if len(recent) >= cap:
+            table[net] = recent
+            return False
+        recent.append(now)
+        table[net] = recent
+        return True
+
+
 @app.post("/api/login")
 def login(body: Login, request: Request):
-    with connect() as conn:
-        try:
-            user_id = accounts.sign_in(conn, body.email, body.password)
-        except accounts.WrongPassword as e:
-            telemetry.record("auth.login_failed", level="warning", reason=e.reason, locked=e.locked,
-                             target_user_id=e.user_id, target_team_id=e.team_id)
-            raise HTTPException(401, f"Wrong email or password. After several wrong tries, wait "
-                                     f"{accounts.LOCK_MINUTES} minutes.") from e
-        token, user = _open_session(request, conn, user_id)
-        data = _session(user)
-        if after := _oauth_next(request, conn) or _app_next(request, conn):
-            data["next"] = after
+    if not _consume_net_slot(_login_by_net, _client_ip(request), 900.0, _LOGIN_PER_NET_15M):
+        telemetry.record("auth.login_rate_limited", level="warning")
+        raise HTTPException(429, "Too many sign-in attempts from this network. Try again in a few minutes.")
+    if not _SCRYPT_SEM.acquire(blocking=False):
+        telemetry.record("auth.login_busy", level="warning")
+        raise HTTPException(429, "Too many sign-in attempts right now. Try again in a moment.")
+    try:
+        with connect() as conn:
+            try:
+                user_id = accounts.sign_in(conn, body.email, body.password)
+            except accounts.WrongPassword as e:
+                telemetry.record("auth.login_failed", level="warning", reason=e.reason, locked=e.locked,
+                                 target_user_id=e.user_id, target_team_id=e.team_id)
+                raise HTTPException(401, f"Wrong email or password. After several wrong tries, wait "
+                                         f"{accounts.LOCK_MINUTES} minutes.") from e
+            token, user = _open_session(request, conn, user_id)
+            data = _session(user)
+            if after := _oauth_next(request, conn) or _app_next(request, conn):
+                data["next"] = after
+    finally:
+        _SCRYPT_SEM.release()
     return _spend_oauth_next(request, _with_cookie(JSONResponse(data), request, token))
 
 
@@ -556,7 +628,8 @@ def invite(token: str):
         who = accounts.invite_for(conn, token)
     if who is None:
         raise HTTPException(404, INVITE_GONE)
-    return {"name": who["name"], "email": who["email"], "reset": who["reset"]}
+    return JSONResponse({"name": who["name"], "email": who["email"], "reset": who["reset"]},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/invite/{token}")
@@ -600,6 +673,8 @@ def forgot_password(body: Forgot, request: Request, background_tasks: Background
     email = body.email.strip().lower()
     if len(email) > 254 or "@" not in email:
         raise HTTPException(422, "That does not look like an email address.")
+    if not _consume_net_slot(_forgot_by_net, _client_ip(request), 3600.0, _FORGOT_PER_NET_HOUR):
+        return Response(status_code=204)
     telemetry.record("auth.reset_requested")
     background_tasks.add_task(_send_reset, email, _lang(request))
     return Response(status_code=204)
@@ -686,13 +761,9 @@ def sign_up(body: SignUp, request: Request, background_tasks: BackgroundTasks):
     if full:
         telemetry.record("access.requested", result="full", lang=_lang(request))
         raise HTTPException(429, TOO_MANY_SIGNUPS)
-    if (net := _net_key(_client_ip(request))) is not None:
-        now = time.monotonic()
-        recent = _net_signups[net] = [t for t in _net_signups.get(net, []) if now - t < 3600]
-        if len(recent) >= accounts.SIGNUPS_PER_NET_HOUR:
-            telemetry.record("access.requested", result="limited", lang=_lang(request))
-            raise HTTPException(429, TOO_MANY_SIGNUPS)
-        recent.append(now)
+    if not _consume_net_slot(_net_signups, _client_ip(request), 3600.0, accounts.SIGNUPS_PER_NET_HOUR):
+        telemetry.record("access.requested", result="limited", lang=_lang(request))
+        raise HTTPException(429, TOO_MANY_SIGNUPS)
     background_tasks.add_task(_send_signup, email, _lang(request))
     return Response(status_code=204)
 
@@ -949,11 +1020,18 @@ def billing_sync(request: Request, body: BillingSync | None = None, conn=Depends
     return JSONResponse(_session(fresh), headers={"Cache-Control": "no-store"})
 
 
+async def _read_body_capped(request: Request, limit: int, detail: str = "Payload is too large.") -> bytes:
+    buf = bytearray()
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > limit:
+            raise HTTPException(413, detail)
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 @app.post("/api/webhooks/polar", include_in_schema=False)
 async def polar_webhook(request: Request):
-    raw = await request.body()
-    if len(raw) > billing.MAX_WEBHOOK_BYTES:
-        raise HTTPException(413, "Webhook payload is too large.")
+    raw = await _read_body_capped(request, billing.MAX_WEBHOOK_BYTES, "Webhook payload is too large.")
     try:
         with connect_admin() as admin:
             result = billing.handle_webhook(admin, raw, dict(request.headers))
@@ -969,9 +1047,7 @@ def _run_resend_webhook(raw: bytes, headers: dict[str, str]) -> dict:
 
 @app.post("/api/webhooks/resend", include_in_schema=False)
 async def resend_webhook(request: Request):
-    raw = await request.body()
-    if len(raw) > mail_webhooks.MAX_WEBHOOK_BYTES:
-        raise HTTPException(413, "Webhook payload is too large.")
+    raw = await _read_body_capped(request, mail_webhooks.MAX_WEBHOOK_BYTES, "Webhook payload is too large.")
     try:
         result = await asyncio.to_thread(_run_resend_webhook, raw, dict(request.headers))
     except mail_webhooks.MailWebhookError as exc:
@@ -1027,7 +1103,10 @@ def upload(files: list[UploadFile], conn=Depends(db)):
     added = []
     for f in files:
         filename = f.filename or "upload"
-        doc_id, created = add_file(conn, f.file, filename)
+        try:
+            doc_id, created = add_file(conn, f.file, filename)
+        except UploadTooLargeError as exc:
+            raise HTTPException(413, str(exc)) from exc
         held = conn.execute("select status = 'held' as h from documents where id = %s", [doc_id]).fetchone()["h"]
         added.append({"id": doc_id, "filename": filename, "created": created, "held": held})
         telemetry.record("document.uploaded", document_id=doc_id, filename=filename, bytes=f.size, created=created)
@@ -1075,15 +1154,20 @@ def original(doc_id: int, conn=Depends(db)):
     if not path.is_file():
         raise HTTPException(404)
     mime = doc["mime"] or "application/octet-stream"
+    inline = mime in INLINE
     return FileResponse(
         path,
-        media_type=mime,
+        media_type=mime if inline else "application/octet-stream",
         filename=doc["filename"].translate({ord(c): None for c in '"\r\n'}),
-        content_disposition_type="inline" if mime in INLINE else "attachment",
+        content_disposition_type="inline" if inline else "attachment",
         headers={
             "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "SAMEORIGIN",
-            "Content-Security-Policy": "frame-ancestors 'self'",
+            "Cache-Control": "private, no-store",
+            "X-Frame-Options": "SAMEORIGIN" if inline else "DENY",
+            "Content-Security-Policy": (
+                "default-src 'none'; script-src 'none'; form-action 'none'; frame-ancestors 'self'"
+                if inline else "default-src 'none'; sandbox; frame-ancestors 'none'"
+            ),
         },
     )
 
@@ -1297,15 +1381,43 @@ def delete_entity(entity_id: int, conn=Depends(db)):
     return result
 
 
+def _gpu_view(s: Session) -> dict:
+    data = asdict(s)
+    for secret_key in ("ssh_host", "ssh_user", "ssh_port"):
+        data.pop(secret_key, None)
+    return data
+
+
+def _gpu_headers(nonce: str) -> dict[str, str]:
+    return {
+        "Cache-Control": "private, no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Content-Security-Policy": (
+            f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        ),
+    }
+
+
 @app.get("/gpu", dependencies=[Depends(owner)])
 def gpu_page(request: Request, box: str | None = None):
-    """Every rental as a card, or one box in full (`?box=` is data/gpu.json, `?box=<name>` a named rental)."""
+    """Every rental as a card, or one box in full (`?box=` is gpu.json, `?box=<name>` a named rental)."""
     sessions = all_sessions()
+    nonce = secrets.token_urlsafe(16)
+    headers = _gpu_headers(nonce)
     if box is None:
-        return templates.TemplateResponse(request, "gpus.html", {"boxes": {n: asdict(s) for n, s in sessions.items()}})
+        return templates.TemplateResponse(
+            request, "gpus.html",
+            {"boxes": {n: _gpu_view(s) for n, s in sessions.items()}, "csp_nonce": nonce},
+            headers=headers,
+        )
     if box not in sessions:
         return RedirectResponse("/gpu", status_code=303)  # returned meanwhile: back to the overview
-    return templates.TemplateResponse(request, "gpu.html", {"session": asdict(sessions[box]), "box": box})
+    return templates.TemplateResponse(
+        request, "gpu.html",
+        {"session": _gpu_view(sessions[box]), "box": box, "csp_nonce": nonce},
+        headers=headers,
+    )
 
 
 async def run_lines(cmd: list[str], stdin: Path) -> AsyncIterator[tuple[str, str]]:
@@ -1561,6 +1673,9 @@ def download_export_documents(export_id: str, background_tasks: BackgroundTasks,
     tmp = Path(name)
     try:
         exports.documents_zip(conn, row, tmp)
+    except exports.ExportError as exc:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(413, str(exc)) from exc
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -1778,7 +1893,10 @@ def oauth_approve(req: str, body: WriteAccess, request: Request, conn=Depends(db
         raise HTTPException(403, REFUSALS[refused])
     try:
         redirect = oauth.approve(conn, req, user_id=user["id"], team_id=user["team_id"], write=body.write)
-    except oauth.OAuthError as e:  # approved or denied in another tab a moment ago
+    except oauth.OAuthError as e:  # approved/denied in another tab, or raced past connected-app cap
+        if e.status == 403:
+            telemetry.record("mcp.limit_reached", kind="connected_apps", plan=billing.team_plan(conn, user["team_id"]))
+            raise HTTPException(403, REFUSALS["apps"]) from e
         raise HTTPException(404, REQUEST_ENDED) from e
     telemetry.record("mcp.oauth_authorized", client_host=card["client_host"], write=body.write and card["write_offered"])
     return {"redirect": redirect}
@@ -1944,7 +2062,10 @@ _BOT = re.compile(r"bot|crawl|spider|slurp|preview|facebookexternalhit|headless|
 def _viewed(request: Request, page: str, lang: str) -> None:
     """One visit to a public page: which page, in which language, sent by which site or campaign (the link's five utm_
     fields), and whether a robot asked. Neither the address nor the browser's full name is kept."""
-    referrer = urlsplit(request.headers.get("referer") or "").hostname
+    try:
+        referrer = urlsplit(request.headers.get("referer") or "").hostname
+    except ValueError:
+        referrer = None
     telemetry.record("page.viewed", page=page, lang=lang,
                      referrer=None if referrer in (None, request.url.hostname) else referrer[:100],
                      **{key: (request.query_params.get(key) or "")[:50] or None for key in telemetry_store.UTM},
@@ -1971,7 +2092,7 @@ def web(path: str, request: Request):
     # Built files inside web/dist (assets, favicon, og.jpg, robots.txt, sitemap.xml, llms.txt), never HTML templates
     # directly (every HTML response must go through _html_response for CSP nonces and noindex handling).
     file = (dist / path).resolve()
-    if (path and file.suffix.lower() not in (".html", ".htm")
+    if (path and file.suffix.lower() not in (".html", ".htm") and file.suffix.lower() != ".map"
             and file.is_file() and file.is_relative_to(dist)):
         if file.parent == dist / "assets":
             # The build names each file after its content, so a name always holds the same bytes: kept a year, and

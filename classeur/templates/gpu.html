@@ -76,7 +76,7 @@
   </fieldset>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const S = {{ session | tojson }}, BOX = {{ box | tojson }};
 {% include "_gpu_draw.html" %}

@@ -9,6 +9,7 @@ from classeur.readers import Element, ReadResult
 
 _MAX_MEMBER = 100 * 1024 * 1024  # a zip member that inflates past this is not a real Pages file
 _MAX_TOTAL = 200 * 1024 * 1024   # total inflated bytes across all IWA members in one Pages archive
+_MAX_PARTS = 2048                # cap archive member count against many-entry zip bombs
 _ALLOWED_ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _DROP = {ord("￼"): None, ord(" "): "\n", ord(" "): "\n"}  # attachment marks, line breaks
 
@@ -16,6 +17,8 @@ _DROP = {ord("￼"): None, ord(" "): "\n", ord(" "): "\n"}  # attachment mar
 def _varint(b: bytes, i: int) -> tuple[int, int]:
     n = shift = 0
     while True:
+        if shift >= 70:
+            raise ValueError("varint exceeds 10 bytes")
         c = b[i]
         i += 1
         n |= (c & 0x7F) << shift
@@ -55,8 +58,16 @@ def _unsnappy(b: bytes, *, max_size: int = _MAX_MEMBER) -> bytes:
                 raise ValueError("bad snappy offset")
             if len(out) + n > size:
                 raise ValueError("snappy block longer than declared")
-            for _ in range(n):  # may overlap itself, so byte by byte
-                out.append(out[-off])
+            if off >= n:
+                start = len(out) - off
+                out.extend(out[start:start + n])
+            else:
+                pattern = bytes(out[-off:])
+                reps, rem = divmod(n, off)
+                if reps:
+                    out.extend(pattern * reps)
+                if rem:
+                    out.extend(pattern[:rem])
     return bytes(out)
 
 
@@ -126,9 +137,16 @@ def _texts(data: bytes) -> list[str]:
 def read_pages(path: Path) -> ReadResult:
     elements = []
     with zipfile.ZipFile(path) as z:
-        names = [n for n in z.namelist() if n == "Index/Document.iwa" or n.startswith("Index/Tables/DataList")]
+        all_infos = z.infolist()
+        if len(all_infos) > _MAX_PARTS:
+            raise ValueError("Pages archive has too many entries")
+        names = list(dict.fromkeys(
+            info.filename for info in all_infos
+            if info.filename == "Index/Document.iwa" or info.filename.startswith("Index/Tables/DataList")
+        ))
         if "Index/Document.iwa" not in names:
             raise ValueError("not a Pages 5+ file (no Index/Document.iwa)")
+        zip_bytes = 0
         total_bytes = 0
         for name in names:
             info = z.getinfo(name)
@@ -136,10 +154,15 @@ def read_pages(path: Path) -> ReadResult:
                 raise ValueError(f"{name} uses unsupported compression")
             if info.file_size > _MAX_MEMBER:
                 raise ValueError(f"{name} is too large")
+            remaining_zip = _MAX_TOTAL - zip_bytes
+            if remaining_zip <= 0:
+                raise ValueError("Pages archive exceeds total size limit")
+            limit = min(_MAX_MEMBER, remaining_zip)
             with z.open(info) as fh:
-                raw = fh.read(_MAX_MEMBER + 1)
-            if len(raw) > _MAX_MEMBER:
+                raw = fh.read(limit + 1)
+            if len(raw) > limit:
                 raise ValueError(f"{name} is too large")
+            zip_bytes += len(raw)
             remaining_total = _MAX_TOTAL - total_bytes
             if remaining_total <= 0:
                 raise ValueError("Pages archive exceeds total size limit")

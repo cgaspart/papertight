@@ -1,5 +1,6 @@
 """OCR worker: reads the pages the CPU worker found without a text layer (scans, photos) on rented GPUs, renting
 more of them as pages wait (GPU_AUTOSCALE=on) and giving each back once it is idle."""
+import os
 import re
 import secrets
 import threading
@@ -11,13 +12,14 @@ from functools import partial
 from psycopg import Connection
 
 from classeur import search, telemetry
-from classeur.db import apply_schema, connect, connect_admin
+from classeur.db import apply_schema, connect, connect_admin, refuse_default_worker_secrets
 from classeur.embed_check import MIN_COSINE, mean_cosine
 from classeur.extraction import queue_extraction
 from classeur.gpu import autoscale
 from classeur.gpu.recipes import RECIPES
 from classeur.gpu.session import Session, load_session, reader_sessions
 from classeur.gpu.tunnel import close_tunnel, ensure_tunnel
+from classeur.http import open_url
 from classeur.ocr.gpu_engine import PAGE_READERS, gpu_ocr
 from classeur.queue import MAX_ATTEMPTS, claim, enqueue, reset_running
 from classeur.readers import sniff_image_mime
@@ -60,7 +62,7 @@ def gpu_healthy(s: Session) -> bool:
         return checked[1]
     path = re.search(r"http://[^/\s]+(/\S*)", RECIPES[s.engine].health).group(1)  # /v1/models or /docs
     try:
-        with urllib.request.urlopen(tunnel_url(s) + path, timeout=5):
+        with open_url(tunnel_url(s) + path, timeout=5):
             answered = True
             if _last_unavailable.pop(s.instance_id, None) is not None:
                 telemetry.record("ocr.recovered", engine=s.engine, instance_id=s.instance_id)
@@ -207,7 +209,7 @@ def serve(conn: Connection, name: str, s: Session, settings: autoscale.Settings,
 
 
 def plan(sessions: dict[str, Session], threads: set[str],
-         queue: dict | None) -> tuple[list[str], list[str], int]:
+         queue: dict | None, *, max_gpus: int | None = None) -> tuple[list[str], list[str], int]:
     """One look at the fleet: the ready GPUs no thread reads on yet (a worker restart left them), the half-started
     rentals nobody waits for any more (a restart, or a thread that died, cut their `gpu up` short), and how many to
     rent. `threads`: the names that have a thread, renting, reading or returning. `queue`: ocr_queue()'s row, None
@@ -216,7 +218,7 @@ def plan(sessions: dict[str, Session], threads: set[str],
     orphans = [name for name, s in sessions.items() if name not in threads and s.auto and not s.engine_ready_at]
     ready = sum(1 for name in [*threads, *adopt] if (s := sessions.get(name)) and s.engine_ready_at)
     starting = len(threads) + len(adopt) - ready
-    return adopt, orphans, autoscale.wanted(**queue, ready=ready, starting=starting) if queue else 0
+    return adopt, orphans, autoscale.wanted(**queue, ready=ready, starting=starting, max_gpus=max_gpus) if queue else 0
 
 
 def fleet(settings: autoscale.Settings):
@@ -238,6 +240,10 @@ def fleet(settings: autoscale.Settings):
         cmd_down(destroy=destroy, name=name)
         if s is not None:
             close_tunnel(s)
+            _health.pop(s.instance_id, None)
+            _last_unavailable.pop(s.instance_id, None)
+            with _engine_errors_lock:
+                _engine_errors.pop(s.instance_id, None)
             hours = max(0.0, (time.time() - s.created_at) / 3600) if s.created_at else 0.0
             telemetry.record("gpu.returned", provider=s.provider, gpu=s.gpu, engine=s.engine, why=why,
                              instance_id=s.instance_id, price_per_hr=s.price_per_hr, hours=round(hours, 4),
@@ -290,33 +296,36 @@ def slot(name: str, settings: autoscale.Settings, state: dict, rent, give_back, 
 
 
 def run(settings: autoscale.Settings, *, sleep=time.sleep) -> None:
+    refuse_default_worker_secrets()
     rent, give_back = fleet(settings)
-    with connect_admin() as admin:
-        apply_schema(admin)
+    if os.environ.get("DATABASE_ADMIN_URL"):
+        with connect_admin() as admin:
+            apply_schema(admin)
     with connect(application_name="ocr") as conn:
         recovered = reset_running(conn, "ocr")
         telemetry.record("worker.started", level="warning" if recovered else "info", worker="ocr", stage="ocr",
                          interrupted_jobs=recovered)
         print(f"ocr: {recovered} interrupted ocr job(s) requeued or failed", flush=True)
         if settings.enabled:
-            print(f"ocr: renting {', '.join(settings.gpus)} ({settings.tier}, at most ${settings.max_price}/h), one "
-                  f"per {autoscale.PAGES_PER_GPU} pages waiting, each returned after {settings.idle_minutes:g} idle "
-                  "minutes", flush=True)
+            print(f"ocr: renting {', '.join(settings.gpus)} ({settings.tier}, at most ${settings.max_price}/h, "
+                  f"max {settings.max_gpus}), one per {autoscale.PAGES_PER_GPU} pages waiting, each returned after "
+                  f"{settings.idle_minutes:g} idle minutes", flush=True)
         threads: dict[str, threading.Thread] = {}
         state = {"retry_at": 0.0}
         while True:
             threads = {name: t for name, t in threads.items() if t.is_alive()}
             renting = settings.enabled and time.time() >= state["retry_at"]
-            # warm: a team signed up within the idle minutes, so one GPU is ready for its first upload
+            # warm: an activated team signed up within the idle minutes, so one GPU is ready for its first upload
             queue = conn.execute(
-                "select queued, running, pages, exists (select 1 from teams where created_at > now()"
-                " - make_interval(secs => %s)) as warm from ocr_queue()",
+                "select queued, running, pages, exists (select 1 from teams t join users u on u.team_id = t.id "
+                "where t.created_at > now() - make_interval(secs => %s) "
+                "and (u.password_hash is not null or u.google_sub is not null)) as warm from ocr_queue()",
                 [settings.idle_minutes * 60]).fetchone() if renting else None
             if queue is not None:  # a big backlog of passages and no scans: a GPU is rented to embed them
                 queue["embed_waiting"] = bool(RECIPES[settings.engine].embed_port) \
                     and time.time() >= _embed_rent_paused_until \
                     and conn.execute("select embed_waiting(%s) as w", [autoscale.EMBED_BACKLOG_FOR_GPU]).fetchone()["w"]
-            adopt, orphans, more = plan(reader_sessions(), set(threads), queue)
+            adopt, orphans, more = plan(reader_sessions(), set(threads), queue, max_gpus=settings.max_gpus)
             started = {name: threading.Thread(target=returned, args=(give_back, name, "unfinished"))
                        for name in orphans}
             for name in [*adopt, *(f"auto-{secrets.token_hex(3)}" for _ in range(more))]:

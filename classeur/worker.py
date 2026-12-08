@@ -14,12 +14,29 @@ from functools import partial
 from psycopg import Connection
 
 from classeur import exports, telemetry, usage
-from classeur.db import apply_schema, connect, connect_admin, set_team
+from classeur.db import apply_schema, connect, connect_admin, refuse_default_worker_secrets, set_team
 from classeur.extraction import queue_extraction
 from classeur.queue import claim, enqueue, fail, finish, reset_running
 from classeur.readers import detect_kind, read
 from classeur.readers.office import read_pdf
 from classeur.store import add_file, element_methods, file_path, get_document, insert_elements, set_document
+
+MAX_CHILDREN_PER_DOC = 500
+MAX_CHILDREN_TOTAL_BYTES = 100 << 20
+MAX_CHILD_DEPTH = 4
+
+
+def _nesting_depth(conn: Connection, doc_id: int) -> int:
+    row = conn.execute(
+        """with recursive anc(id, parent_id, depth) as (
+             select id, parent_id, 0 from documents where id = %s
+             union all
+             select d.id, d.parent_id, anc.depth + 1 from documents d join anc on d.id = anc.parent_id
+             where anc.depth < %s
+           ) select max(depth) as d from anc""",
+        [doc_id, MAX_CHILD_DEPTH + 1],
+    ).fetchone()
+    return int(row["d"] or 0) if row else 0
 
 
 def process_parse_job(conn: Connection, job: dict) -> None:
@@ -42,11 +59,27 @@ def process_parse_job(conn: Connection, job: dict) -> None:
         # A rerun (worker killed after saving, before marking the job done) replaces instead of duplicating.
         conn.execute("delete from elements where document_id = %s", [doc["id"]])
         parsed = dict(result.parsed)
+        if (w := (doc.get("parsed") or {}).get("weekly_reply")) is not None:
+            parsed.setdefault("weekly_reply", w)
         if result.children:
-            parsed["children"] = [
-                {"filename": child.filename, "document_id": add_file(conn, child.data, child.filename, doc["id"])[0]}
-                for child in result.children
-            ]
+            depth = _nesting_depth(conn, doc["id"])
+            if depth >= MAX_CHILD_DEPTH:
+                parsed["children_truncated"] = True
+            else:
+                children_out = []
+                child_bytes = 0
+                for child in result.children:
+                    size = len(child.data) if isinstance(child.data, (bytes, bytearray)) else 0
+                    if len(children_out) >= MAX_CHILDREN_PER_DOC or child_bytes + size > MAX_CHILDREN_TOTAL_BYTES:
+                        parsed["children_truncated"] = True
+                        break
+                    child_bytes += size
+                    children_out.append({
+                        "filename": child.filename,
+                        "document_id": add_file(conn, child.data, child.filename, doc["id"])[0],
+                    })
+                if children_out:
+                    parsed["children"] = children_out
         insert_elements(conn, doc["id"], result.elements, default_method=result.method)
         if result.ocr_pages:
             parsed["ocr_pages"] = result.ocr_pages
@@ -62,7 +95,7 @@ def process_parse_job(conn: Connection, job: dict) -> None:
         if not result.ocr_pages:
             queue_extraction(conn, doc["id"])  # the document now waits for the model, or is done
     telemetry.record("document.parsed", scoped=True, kind=kind, method=method,
-                     elements=len(result.elements), children=len(result.children),
+                     elements=len(result.elements), children=len(parsed.get("children", ())),
                      ocr_pages=len(result.ocr_pages))
 
 
@@ -189,10 +222,12 @@ def run_loop(stage: str, process: Callable[[Connection, dict], None], worker: st
              processes: int = 1) -> None:
     """`processes` > 1 reads that many files at once (`ready` is then ignored)."""
     try:
-        with connect_admin() as admin:
-            apply_schema(admin)
-            if stage == "parse":
-                requeue_unsupported(admin)
+        refuse_default_worker_secrets()
+        if os.environ.get("DATABASE_ADMIN_URL"):
+            with connect_admin() as admin:
+                apply_schema(admin)
+                if stage == "parse":
+                    requeue_unsupported(admin)
         with connect() as conn:
             recovered = reset_running(conn, stage)
             telemetry.record("worker.started", level="warning" if recovered else "info",
@@ -219,6 +254,8 @@ _released_at = 0.0
 def release_held(_conn: Connection) -> None:
     """The parse worker's tick: held documents go to be read once the month turns or the plan grows (classeur.usage)."""
     global _released_at
+    if not os.environ.get("DATABASE_ADMIN_URL"):
+        return
     if time.monotonic() - _released_at < RELEASE_EVERY_S:
         return
     _released_at = time.monotonic()

@@ -630,11 +630,13 @@ def test_shared_team_member_leaving_keeps_team_subscription(admin, billing_env, 
 # ── Admin People UI & CLI plan overrides ────────────────────────────────────────────────────────────────────────────
 
 def test_admin_people_plan_override_and_summary(owner_client, client, anon, admin, conn2):
+    from classeur import admin_people
+    csrf = {"csrf": admin_people.csrf_token_for(owner_client.cookies.get("classeur_session"))}
     assert anon.post("/admin/people/plan", data={"team": 2, "plan": "pro"}).status_code == 404
     assert client.post("/admin/people/plan", data={"team": 2, "plan": "pro"}).status_code == 404
 
     future_day = (datetime.now(UTC) + timedelta(days=90)).strftime("%Y-%m-%d")
-    page = owner_client.post("/admin/people/plan", data={"team": 2, "plan": "essential", "until": future_day})
+    page = owner_client.post("/admin/people/plan", data={**csrf, "team": 2, "plan": "essential", "until": future_day})
     assert page.status_code == 200
     assert f"Set Team 2 to essential until {future_day}." in page.text
     assert "1 on a plan you gave" in page.text
@@ -650,7 +652,7 @@ def test_admin_people_plan_override_and_summary(owner_client, client, anon, admi
     tab = owner_client.get("/admin/telemetry", params={"tab": "people"}).text
     assert "1 paying (0 Essential, 1 Pro)" in tab and "1 on a plan you gave" in tab
 
-    cleared = owner_client.post("/admin/people/plan", data={"team": 2, "plan": "auto"})
+    cleared = owner_client.post("/admin/people/plan", data={**csrf, "team": 2, "plan": "auto"})
     assert cleared.status_code == 200 and "Cleared plan override for Team 2" in cleared.text
 
 

@@ -1,6 +1,7 @@
 import hashlib
 import mimetypes
 import os
+import re
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -13,6 +14,26 @@ from classeur import telemetry, usage
 from classeur.exports import purge_for_documents, unlink_exports
 from classeur.queue import enqueue
 from classeur.readers import Element
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class UploadTooLargeError(ValueError):
+    """Raised when an uploaded file exceeds MAX_UPLOAD_MB."""
+
+
+def max_upload_bytes() -> int:
+    raw = os.environ.get("MAX_UPLOAD_MB", "100").strip()
+    try:
+        mb = max(1, int(raw))
+    except ValueError:
+        mb = 100
+    return mb << 20
+
+
+def sanitize_filename(name: str) -> str:
+    cleaned = _CONTROL_CHARS.sub("", name or "").strip()
+    return cleaned[:255] if cleaned else "file"
 
 
 def data_dir() -> Path:
@@ -44,50 +65,71 @@ def unlink_unused_files(conn: Connection, files: Iterable[str]) -> int:
     return deleted
 
 
-def _stage(src: bytes | BinaryIO) -> tuple[str, str]:
+def _stage(src: bytes | BinaryIO, *, max_bytes: int | None = None) -> tuple[str, str]:
     """Hash while copying to a temp file; returns (temp path, sha256). Never holds a file object in memory."""
+    limit = max_upload_bytes() if max_bytes is None else max_bytes
     files = data_dir() / "files"
     files.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    with tempfile.NamedTemporaryFile(dir=files, delete=False) as tmp:
-        chunks = [src] if isinstance(src, bytes) else iter(lambda: src.read(1 << 20), b"")
-        for chunk in chunks:
-            digest.update(chunk)
-            tmp.write(chunk)
-    return tmp.name, digest.hexdigest()
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=files, delete=False) as tmp:
+            tmp_name = tmp.name
+            total = 0
+            chunks = [src] if isinstance(src, bytes) else iter(lambda: src.read(1 << 20), b"")
+            for chunk in chunks:
+                total += len(chunk)
+                if limit and total > limit:
+                    raise UploadTooLargeError(f"file exceeds the {limit >> 20} MB upload limit")
+                digest.update(chunk)
+                tmp.write(chunk)
+    except BaseException:
+        if tmp_name:
+            Path(tmp_name).unlink(missing_ok=True)
+        raise
+    return tmp_name, digest.hexdigest()
 
 
-def add_file(conn: Connection, src: bytes | BinaryIO, filename: str, parent_id: int | None = None) -> tuple[int, bool]:
+def add_file(conn: Connection, src: bytes | BinaryIO, filename: str, parent_id: int | None = None,
+             *, max_bytes: int | None = None) -> tuple[int, bool]:
     """Returns (document id, created). A file already known by its bytes returns the existing document. A file sent
     over the month's cap is kept as `held` and read later (classeur.usage)."""
-    tmp, sha = _stage(src)
-    with conn.transaction():
-        # Held until the row commits (inside a parse, until the parse does): a delete of the same bytes waits for it.
-        _lock_file(conn, sha)
-        os.replace(tmp, file_path(sha))  # same bytes as any existing copy, so replacing it is harmless
-        held = False
-        if parent_id is None:
-            team = conn.execute("select current_team() as id").fetchone()["id"]
-            known = conn.execute("select 1 from documents where sha256 = %s", [sha]).fetchone()
-            held = not known and not usage.document_room(conn, team)
-        row = conn.execute(
-            """insert into documents (sha256, filename, mime, parent_id, status, counted_at)
-               values (%s, %s, %s, %s, %s, case when %s then now() end)
-               on conflict (team_id, sha256) do nothing returning id""",
-            [sha, filename, mimetypes.guess_type(filename)[0], parent_id, "held" if held else "queued",
-             parent_id is None and not held],
-        ).fetchone()
-        if held and row is not None:
-            telemetry.record("limit.reached", kind="documents", document_id=row["id"])
+    filename = sanitize_filename(filename)
+    tmp, sha = _stage(src, max_bytes=max_bytes)
+    moved = False
+    try:
+        with conn.transaction():
+            # Held until the row commits (inside a parse, until the parse does): a delete of the same bytes waits for it.
+            _lock_file(conn, sha)
+            os.replace(tmp, file_path(sha))  # same bytes as any existing copy, so replacing it is harmless
+            moved = True
+            held = False
+            if parent_id is None:
+                team = conn.execute("select current_team() as id").fetchone()["id"]
+                known = conn.execute("select 1 from documents where sha256 = %s", [sha]).fetchone()
+                held = not known and not usage.document_room(conn, team)
+            row = conn.execute(
+                """insert into documents (sha256, filename, mime, parent_id, status, counted_at)
+                   values (%s, %s, %s, %s, %s, case when %s then now() end)
+                   on conflict (team_id, sha256) do nothing returning id""",
+                [sha, filename, mimetypes.guess_type(filename)[0], parent_id, "held" if held else "queued",
+                 parent_id is None and not held],
+            ).fetchone()
+            if held and row is not None:
+                telemetry.record("limit.reached", kind="documents", document_id=row["id"])
+                return row["id"], True
+            if row is None:
+                existing = conn.execute("select id, status from documents where sha256 = %s", [sha]).fetchone()
+                if existing["status"] == "failed":  # dropping the same file again is how you retry it
+                    conn.execute("update documents set status = 'queued', error = null where id = %s", [existing["id"]])
+                    enqueue(conn, existing["id"], "parse")
+                return existing["id"], False
+            enqueue(conn, row["id"], "parse")
             return row["id"], True
-        if row is None:
-            existing = conn.execute("select id, status from documents where sha256 = %s", [sha]).fetchone()
-            if existing["status"] == "failed":  # dropping the same file again is how you retry it
-                conn.execute("update documents set status = 'queued', error = null where id = %s", [existing["id"]])
-                enqueue(conn, existing["id"], "parse")
-            return existing["id"], False
-        enqueue(conn, row["id"], "parse")
-        return row["id"], True
+    except BaseException:
+        if not moved:
+            Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def delete_document(conn: Connection, document_id: int) -> dict | None:

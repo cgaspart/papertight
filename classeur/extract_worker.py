@@ -17,7 +17,7 @@ from functools import partial
 from psycopg import Connection
 
 from classeur import llm as llm_cfg, telemetry
-from classeur.db import apply_schema, connect, connect_admin, set_team
+from classeur.db import apply_schema, connect, connect_admin, refuse_default_worker_secrets, set_team
 from classeur.extraction import extract_document, openrouter_complete, queue_extraction
 from classeur.payments import match_payments
 from classeur.queue import claim, reset_running
@@ -148,8 +148,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise SystemExit(_run_cli(sys.argv[1:]))
     try:
-        with connect_admin() as admin:
-            apply_schema(admin)
+        refuse_default_worker_secrets()
+        if os.environ.get("DATABASE_ADMIN_URL"):
+            with connect_admin() as admin:
+                apply_schema(admin)
         with connect() as conn, ThreadPoolExecutor(CONCURRENCY) as pool:
             recovered = reset_running(conn, "extract")
             telemetry.record("worker.started", level="warning" if recovered else "info",

@@ -213,7 +213,7 @@ def test_html_responses_are_gzipped_and_carry_strict_security_headers(anon, buil
     (built / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'>" + " " * 600 + "</svg>", encoding="utf-8")
     monkeypatch.setenv("PUBLIC_HOSTS", "docs.example.test")
 
-    r = anon.get("/", headers={"accept-encoding": "gzip", "host": "docs.example.test", "x-forwarded-proto": "https"})
+    r = anon.get("https://docs.example.test/", headers={"accept-encoding": "gzip"})
     assert r.status_code == 200
     assert r.headers.get("content-encoding") == "gzip"
     assert "Accept-Encoding" in r.headers.get("vary", "")
@@ -222,6 +222,9 @@ def test_html_responses_are_gzipped_and_carry_strict_security_headers(anon, buil
     assert r.headers.get("referrer-policy") == "same-origin"
     assert r.headers.get("x-content-type-options") == "nosniff"
     assert "max-age=31536000" in r.headers.get("strict-transport-security", "")
+    # Spoofing X-Forwarded-Proto over plain HTTP must not trigger HSTS.
+    spoofed = anon.get("http://docs.example.test/", headers={"x-forwarded-proto": "https"})
+    assert spoofed.status_code == 200 and "strict-transport-security" not in spoofed.headers
 
     csp = r.headers.get("content-security-policy", "")
     m = re.search(r"'nonce-([^']+)'", csp)

@@ -1,6 +1,7 @@
 import csv
 import io
 import re
+import zipfile
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -11,8 +12,29 @@ import xlrd
 from classeur.readers import Element, ReadResult, decode_text
 
 # Cells that hold a value rather than a column name: amounts ("-1 234,56 €") and dates ("03/10/2026").
-_NUMBER = re.compile(r"[-+]?[\d\s.,'  ]*\d[\d\s.,'  ]*\s*(?:€|EUR|\$|USD|£|%)?", re.IGNORECASE)
+_NUMBER = re.compile(r"[-+]?[\d\s.,'  ]+(?:€|EUR|\$|USD|£|%)?", re.IGNORECASE)
 _DATE = re.compile(r"\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?")
+_MAX_VALUE_LEN = 64
+_MAX_XLSX_PARTS = 4096
+_MAX_XLSX_EXPANDED_BYTES = 128 << 20
+_ALLOWED_ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+
+
+def check_xlsx_zip(data: bytes) -> None:
+    """Bounded streaming decompression pre-check to block ZIP bombs before openpyxl loads an archive."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        parts = zf.infolist()
+        if len(parts) > _MAX_XLSX_PARTS:
+            raise ValueError("XLSX archive has too many parts")
+        total = 0
+        for part in parts:
+            if part.compress_type not in _ALLOWED_ZIP_METHODS:
+                raise ValueError("XLSX archive uses unsupported compression")
+            with zf.open(part) as fh:
+                while chunk := fh.read(65536):
+                    total += len(chunk)
+                    if total > _MAX_XLSX_EXPANDED_BYTES:
+                        raise ValueError("XLSX archive exceeds expanded size limit")
 
 
 def format_cell(value) -> str:
@@ -35,7 +57,13 @@ def _is_value(value) -> bool:
     if not isinstance(value, str):
         return value is not None  # numbers and dates typed by Excel
     text = value.strip()
-    return bool(text) and bool(_NUMBER.fullmatch(text) or _DATE.fullmatch(text) or text.startswith("(="))
+    if not text:
+        return False
+    if text.startswith("(="):
+        return True
+    if len(text) > _MAX_VALUE_LEN:
+        return False
+    return (any(ch.isdigit() for ch in text) and bool(_NUMBER.fullmatch(text))) or bool(_DATE.fullmatch(text))
 
 
 def _width(cells: list[str]) -> int:
@@ -159,8 +187,8 @@ def rows_to_elements(
 def read_xlsx(path: Path) -> ReadResult:
     # File objects, not the path: openpyxl checks a path's extension, and stored files are named by hash.
     # Two loads: cached values for what Excel shows, formulas for how they were computed.
-    # ponytail: full (not read-only) mode keeps whole sheets in memory; switch to read_only for very large files.
     data = path.read_bytes()
+    check_xlsx_zip(data)
     values = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     formulas = openpyxl.load_workbook(io.BytesIO(data))
     elements = []

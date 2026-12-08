@@ -80,8 +80,16 @@ def app_password_to_set(*, role_has_password: bool) -> str | None:
     return app_password() if given or not role_has_password else None
 
 
+def refuse_default_worker_secrets() -> None:
+    """For non-admin workers when PUBLIC_HOSTS is set: refuse the default classeur_app password."""
+    if not os.environ.get("PUBLIC_HOSTS", "").strip():
+        return
+    if app_password() == "app":
+        raise RuntimeError("PUBLIC_HOSTS is set: give classeur_app a private password, in DATABASE_URL or APP_DB_PASSWORD.")
+
+
 def refuse_default_secrets() -> None:
-    """Once the app is served under a public name, the three guessable defaults are refused."""
+    """Once the app is served under a public name, the guessable defaults are refused."""
     if not os.environ.get("PUBLIC_HOSTS", "").strip():
         return
     if unquote(urlsplit(admin_url()).password or "") == "classeur":
@@ -91,6 +99,9 @@ def refuse_default_secrets() -> None:
         raise RuntimeError("PUBLIC_HOSTS is set: give classeur_app a private password, in DATABASE_URL or APP_DB_PASSWORD.")
     if (os.environ.get("AGENT_DB_PASSWORD") or "agent") == "agent":
         raise RuntimeError("PUBLIC_HOSTS is set: set AGENT_DB_PASSWORD to a private value.")
+    mcp_on = os.environ.get("MCP_ENABLED", "off").strip().lower() in ("1", "true", "on", "yes")
+    if mcp_on and not os.environ.get("SQL_SANDBOX_SECRET", "").strip():
+        raise RuntimeError("PUBLIC_HOSTS and MCP_ENABLED are set: set SQL_SANDBOX_SECRET to a private random value.")
 
 
 def as_app(url: str) -> str:
@@ -149,3 +160,16 @@ def apply_schema(conn: psycopg.Connection) -> None:
                 sql.Identifier(APP_ROLE), sql.Literal(password)))
         for team in conn.execute("select id from teams order by id").fetchall():
             ensure_agent_login(conn, team["id"])
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] != ["migrate"]:
+        raise SystemExit("usage: python -m classeur.db migrate")
+    refuse_default_secrets()
+    with connect_admin() as admin:
+        apply_schema(admin)
+        from classeur.worker import requeue_unsupported
+        requeue_unsupported(admin)
+    print("db: schema applied", flush=True)

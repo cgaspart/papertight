@@ -7,24 +7,32 @@ import time
 from pathlib import Path
 
 from classeur.gpu.recipes import RECIPES
-from classeur.gpu.session import Session
-from classeur.store import data_dir
+from classeur.gpu.session import Session, state_dir, validate_session
 
 # The containers that rent and reach GPUs also open untrusted files, so they never get your SSH agent: rentals sign in
 # with a key made only for them (RENTAL_SSH_KEY in .env), registered on Vast (docker-compose.yml mounts it).
 RENTAL_KEY = "/run/secrets/rental_key"
 LOCAL_PORT = 18080  # the first GPU's tunnel; each further GPU takes the next free port
-_tunnels: dict[tuple[str, int], tuple[int, subprocess.Popen]] = {}  # (instance id, remote port) → (local port, ssh)
+_tunnels: dict[tuple[str, int], tuple[int, subprocess.Popen]] = {}  # (instance id, remote port) -> (local port, ssh)
 _tunnels_lock = threading.Lock()  # each GPU's reader thread opens its own
+
+
+def _target(s: Session) -> str:
+    validate_session(s)
+    if not s.ssh_host:
+        raise ValueError("session has no ssh_host")
+    return f"{s.ssh_user}@{s.ssh_host}"
 
 
 def _known_hosts(s: Session) -> Path:
     # One file per rental: Vast hands the same proxy host:port to later rentals, each with a new key, and one shared
     # file, rewritten by a rental's `ssh-keygen -R` while parallel rentals appended to it, kept a stale key (Task 10).
-    return data_dir() / f"gpu_known_hosts-{s.provider}-{s.instance_id}"
+    validate_session(s)
+    return state_dir() / f"gpu_known_hosts-{s.provider}-{s.instance_id}"
 
 
 def ssh_options(s: Session) -> list[str]:
+    validate_session(s)
     return ["-p", str(s.ssh_port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
             "-o", f"UserKnownHostsFile={_known_hosts(s)}", "-o", "ServerAliveInterval=30",
             "-o", "ConnectTimeout=10", "-i", RENTAL_KEY, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
@@ -37,12 +45,12 @@ def _scp_options(s: Session) -> list[str]:
 def tunnel_command(s: Session, local_port: int, remote_port: int) -> list[str]:
     # Loopback on both ends: the engine is reachable only through this tunnel, and only from this container.
     return ["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
-            *ssh_options(s), f"{s.ssh_user}@{s.ssh_host}"]
+            *ssh_options(s), "--", _target(s)]
 
 
 def stub_command(s: Session) -> list[str]:
     """Streams the monitor: stub.py goes in on stdin and one JSON sample per second comes back out."""
-    return ["ssh", *ssh_options(s), f"{s.ssh_user}@{s.ssh_host}",
+    return ["ssh", *ssh_options(s), "--", _target(s),
             "PATH=/usr/local/bin:$PATH python3 -u - " + shlex.quote(RECIPES[s.engine].health)]
 
 
@@ -52,17 +60,17 @@ def forget_host(s: Session) -> None:
 
 
 def ssh_run(s: Session, command: str, timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(["ssh", *ssh_options(s), f"{s.ssh_user}@{s.ssh_host}", command],
+    return subprocess.run(["ssh", *ssh_options(s), "--", _target(s), command],
                           capture_output=True, text=True, timeout=timeout)
 
 
 def scp_to(s: Session, sources: list[Path], remote_dir: str) -> None:
-    subprocess.run(["scp", *_scp_options(s), *map(str, sources), f"{s.ssh_user}@{s.ssh_host}:{remote_dir}"],
+    subprocess.run(["scp", *_scp_options(s), "--", *map(str, sources), f"{_target(s)}:{remote_dir}"],
                    check=True, capture_output=True)
 
 
 def scp_from(s: Session, remote_path: str, local_path: Path) -> None:
-    subprocess.run(["scp", *_scp_options(s), f"{s.ssh_user}@{s.ssh_host}:{remote_path}", str(local_path)],
+    subprocess.run(["scp", *_scp_options(s), "--", f"{_target(s)}:{remote_path}", str(local_path)],
                    check=True, capture_output=True)
 
 

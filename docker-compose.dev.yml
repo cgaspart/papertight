@@ -9,11 +9,14 @@ services:
 
   app:
     build: {context: ., args: {INSTALL_DEV: "1"}}
-    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs"]
+    volumes: [".:/app", "data:/data", "hf-cache:/root/.cache", "xlsx-jobs:/jobs", "gpu-state:/gpu-state:ro"]
     command: ["uvicorn", "classeur.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "2"]
 
   worker:
     build: {context: ., args: {INSTALL_DEV: "1"}}
+    environment:
+      DATABASE_ADMIN_URL: postgresql://classeur:${POSTGRES_PASSWORD:-classeur}@db:5432/classeur
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
     volumes: [".:/app", "data:/data", "hf-cache:/root/.cache"]
 
   extract:

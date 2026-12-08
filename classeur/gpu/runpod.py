@@ -7,8 +7,9 @@ API = "https://api.runpod.io/v2"
 # The engine images have no SSH server (RunPod only starts one in its own images), so the pod installs one
 # with our key before starting the engine. A failed install stops the pod, which `gpu up` reports.
 SSHD = ("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server > /dev/null"
-        " && mkdir -p /run/sshd /root/.ssh && echo \"$PUBLIC_KEY\" > /root/.ssh/authorized_keys"
-        " && chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys && /usr/sbin/sshd")
+        " && mkdir -p /run/sshd /root/.ssh && printf '%s\\n' \"$PUBLIC_KEY\" > /root/.ssh/authorized_keys"
+        " && chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys"
+        " && /usr/sbin/sshd -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password")
 
 
 def _auth(api_key: str) -> dict:

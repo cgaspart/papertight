@@ -159,13 +159,25 @@ def _verify_user_password(conn: Connection, row: dict | None, password: str) -> 
 def sign_in(conn: Connection, email: str, password: str) -> int:
     """The person's id, or WrongPassword. After MAX_WRONG wrong passwords in a row nobody signs in to that account
     for LOCK_MINUTES, the right password included."""
-    row = conn.execute(
-        """select id, team_id, password_hash, failed_logins, locked_until > now() as locked
-           from users where email = %s""",
-        [email.strip().lower()],
-    ).fetchone()
-    _verify_user_password(conn, row, password)
-    return row["id"]
+    addr = email.strip().lower()
+    auth_error: WrongPassword | None = None
+    with conn.transaction():
+        row = conn.execute(
+            """select id, team_id, password_hash, failed_logins, locked_until > now() as locked
+               from users where email = %s for update""",
+            [addr],
+        ).fetchone()
+        if row is not None:
+            try:
+                _verify_user_password(conn, row, password)
+                return row["id"]
+            except WrongPassword as exc:
+                # Let the transaction commit the updated failed_logins / locked_until before re-raising.
+                auth_error = exc
+    if auth_error is not None:
+        raise auth_error
+    _verify_user_password(conn, None, password)
+    raise AssertionError("unreachable")
 
 
 def invite_for(conn: Connection, token: str) -> dict | None:
@@ -199,6 +211,9 @@ def accept_invite(conn: Connection, token: str, password: str, name: str = "") -
                      [hash_password(password), invite["user_id"]])
         conn.execute("update invites set used_at = now() where user_id = %s and used_at is null", [invite["user_id"]])
         conn.execute("delete from sessions where user_id = %s", [invite["user_id"]])
+        conn.execute("update oauth_grants set revoked_at = now() where user_id = %s and revoked_at is null",
+                     [invite["user_id"]])
+        conn.execute("delete from app_sign_ins where user_id = %s", [invite["user_id"]])
     return invite["user_id"]
 
 
@@ -285,8 +300,11 @@ def reset(conn: Connection, email: str) -> str | None:
     if user is None:
         return None
     with conn.transaction():
-        has_password = conn.execute("select password_hash is not null as p from users where id = %s", [user["id"]]).fetchone()["p"]
-        return _new_invite(conn, user["id"], hours=RESET_HOURS if has_password else None)
+        activated = conn.execute(
+            "select (password_hash is not null or google_sub is not null) as p from users where id = %s",
+            [user["id"]],
+        ).fetchone()["p"]
+        return _new_invite(conn, user["id"], hours=RESET_HOURS if activated else None)
 
 
 def list_accounts(conn: Connection) -> list[dict]:

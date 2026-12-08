@@ -5,6 +5,7 @@ from email.parser import BytesHeaderParser
 import email.utils
 import hashlib
 from html import escape
+import os
 import re
 
 import dkim
@@ -75,6 +76,16 @@ def parse_local(local: str) -> tuple[str, str | None, int | None] | None:
     return m.group(1).lower(), m.group(2).lower(), int(m.group(3))
 
 
+_MAX_HEADER_BYTES = 65_536
+_MAX_HEAD_BYTES = 262_144
+_MAX_DKIM_SIGNATURES = 5
+_ALLOWED_DKIM_ALGS = frozenset((b"rsa-sha256", b"ed25519-sha256"))
+_SINGLE_HEADERS = ("message-id", "content-type", "content-transfer-encoding", "mime-version")
+_AUTO_APPLY_KINDS = frozenset(("state_fact",))
+_UNTRUSTED_READ_TOOLS = frozenset(("open", "search", "sql"))
+_CTRL_RE = re.compile(r"[\r\n\x00-\x1f\x7f]")
+
+
 def _head(raw: bytes) -> bytes | None:
     """The header block: up to the first blank line by dkimpy's split, which is Python's too once no bare CR is left.
     None when it holds line endings RFC 5322 forbids (a bare CR, or a bare LF among CRLF lines): dkimpy ends a line
@@ -82,7 +93,56 @@ def _head(raw: bytes) -> bytes | None:
     In-Reply-To, To) but not by the signature check. Such a message never counts as anyone's."""
     m = _HEADER_SPLIT.search(raw)
     head = raw[:m.start()] if m else raw
-    return None if _BARE_CR.search(head) or (b"\r\n" in head and _BARE_LF.search(head)) else head
+    if _BARE_CR.search(head) or (b"\r\n" in head and _BARE_LF.search(head)):
+        return None
+    if len(head) > _MAX_HEAD_BYTES:
+        return None
+    return head
+
+
+def _has_oversized_header(head: bytes) -> bool:
+    """Rejects messages with any single header exceeding _CappedHeaders's 64 KB limit so dkimpy and Python agree."""
+    cur_len = 0
+    for line in head.splitlines(keepends=True):
+        if line[:1] in (b" ", b"\t"):
+            cur_len += len(line)
+        else:
+            if cur_len > _MAX_HEADER_BYTES:
+                return True
+            cur_len = len(line)
+    return cur_len > _MAX_HEADER_BYTES
+
+
+def _parse_dkim_tags(raw_value: bytes) -> dict[bytes, bytes]:
+    tags: dict[bytes, bytes] = {}
+    for part in raw_value.split(b";"):
+        k, sep, v = part.partition(b"=")
+        if not sep:
+            continue
+        key = k.strip().lower()
+        val = re.sub(rb"\s+", b"", v)
+        if key:
+            tags[key] = val
+    return tags
+
+
+def _bounded_dns(name: bytes, timeout: int = 2) -> bytes | None:
+    """Bounded DNS TXT lookup so slow attacker-controlled nameservers cannot tarpit verification threads."""
+    try:
+        import dns.resolver
+    except ImportError:
+        return None
+    resolver = dns.resolver.Resolver()
+    resolver.timeout = min(2.0, float(timeout))
+    resolver.lifetime = min(2.0, float(timeout))
+    try:
+        answers = resolver.resolve(name.decode("ascii"), "TXT", lifetime=resolver.lifetime)
+    except Exception:
+        return None
+    for rdata in answers:
+        if hasattr(rdata, "strings"):
+            return b"".join(rdata.strings)
+    return None
 
 
 def _parse_headers(raw: bytes):
@@ -93,10 +153,13 @@ def _parse_headers(raw: bytes):
 
 
 def _from_address(raw: bytes) -> str:
-    """Single lowercased From address, or '' when missing or ambiguous (multiple From addresses)."""
+    """Single lowercased From address from a single From header, or '' when missing or ambiguous."""
     try:
         msg = _parse_headers(raw)
-        addrs = [addr.strip().lower() for _, addr in email.utils.getaddresses(msg.get_all("from", [])) if addr.strip()]
+        from_headers = msg.get_all("from", [])
+        if len(from_headers) != 1:
+            return ""
+        addrs = [addr.strip().lower() for _, addr in email.utils.getaddresses(from_headers) if addr.strip()]
     except Exception:
         return ""
     if len(addrs) != 1 or "@" not in addrs[0]:
@@ -175,7 +238,8 @@ def verify(
          Message-ID, so a real reply's thread names SES's id and its signed To is what binds it.
       Each binding header must occur exactly once (an unsigned copy can be prepended to a signed message), and the
       header block must have no bare CR (or bare LF among CRLF), so Python and dkimpy read the same headers."""
-    if _head(raw) is None:  # also refused by _parse_headers below; kept explicit on the security path
+    head = _head(raw)
+    if head is None or _has_oversized_header(head):
         return False, False
     addr = _from_address(raw)
     matched = bool(addr) and addr == user_email.strip().lower()
@@ -184,17 +248,35 @@ def verify(
     from_domain = addr.rpartition("@")[2]
     try:
         msg = _parse_headers(raw)
+        if len(msg.get_all("from", [])) != 1:
+            return False, False
+        if any(len(msg.get_all(h, [])) > 1 for h in _SINGLE_HEADERS):
+            return False, True
         verifier = dkim.DKIM(raw)
-        sig_count = sum(1 for name, _ in verifier.headers if name.lower() == b"dkim-signature")
-        for idx in range(sig_count):
+        sig_values = [val for name, val in verifier.headers if name.lower() == b"dkim-signature"]
+        lookup_dns = dnsfunc if dnsfunc is not None else _bounded_dns
+        inspected = 0
+        for idx, raw_sig in enumerate(sig_values):
+            if inspected >= _MAX_DKIM_SIGNATURES:
+                break
+            # Pre-filter before any DNS lookup to block weak algorithms, l= truncation, and unaligned DNS tarpits.
+            pre_tags = _parse_dkim_tags(raw_sig)
+            if b"l" in pre_tags:
+                continue
+            if pre_tags.get(b"a", b"").lower() not in _ALLOWED_DKIM_ALGS:
+                continue
+            pre_h = [h.strip().lower() for h in pre_tags.get(b"h", b"").split(b":")]
+            if b"from" not in pre_h or not _domain_aligned(pre_tags.get(b"d", b"").decode("ascii", "ignore"), from_domain):
+                continue
+            inspected += 1
             try:
-                ok = verifier.verify(idx=idx, dnsfunc=dnsfunc) if dnsfunc is not None else verifier.verify(idx=idx)
+                ok = verifier.verify(idx=idx, dnsfunc=lookup_dns)
             except Exception:
                 continue
             if not ok:
                 continue
             fields = getattr(verifier, "signature_fields", None) or {}
-            if b"l" in fields:
+            if b"l" in fields or fields.get(b"a", b"").strip().lower() not in _ALLOWED_DKIM_ALGS:
                 continue
             sig_d = fields.get(b"d", b"").decode("ascii", "ignore")
             signed_headers = [h.strip().lower() for h in fields.get(b"h", b"").split(b":")]
@@ -235,9 +317,21 @@ def is_auto_reply(raw: bytes) -> bool:
 def _message_id(raw: bytes) -> str:
     try:
         msg = _parse_headers(raw)
-        mid = str(msg["Message-ID"] or "").strip()
-        if mid:
-            return mid[:500]
+        mids = msg.get_all("message-id", [])
+        dkim_sigs = msg.get_all("dkim-signature", [])
+        if dkim_sigs:
+            # If DKIM is present without signing Message-ID (or multiple Message-IDs exist), key on the DKIM b= value
+            # so prepending a fresh unsigned Message-ID header cannot bypass replay deduplication.
+            first_tags = _parse_dkim_tags(str(dkim_sigs[0]).encode("ascii", "ignore"))
+            signed_h = [h.strip().lower() for h in first_tags.get(b"h", b"").split(b":")]
+            if len(mids) != 1 or b"message-id" not in signed_h:
+                sig_b = first_tags.get(b"b", b"")
+                if sig_b:
+                    return f"<dkim-{hashlib.sha256(sig_b).hexdigest()[:32]}@local>"
+        if len(mids) == 1:
+            mid = _CTRL_RE.sub("", str(mids[0] or "")).strip()
+            if mid:
+                return mid[:500]
     except Exception:
         pass
     return f"<sha256-{hashlib.sha256(raw).hexdigest()[:32]}@local>"
@@ -580,6 +674,8 @@ def _finalize_proposals_and_tokens(
     verified: bool,
     proposals: list[dict],
     pending_specs: list[tuple[str, dict]],
+    *,
+    read_untrusted: bool = False,
 ) -> tuple[list[int], list[tuple[str, str]], list[int], list[tuple[str, str]]]:
     applied_ids: list[int] = []
     applied_cards: list[tuple[str, str]] = []
@@ -590,7 +686,10 @@ def _finalize_proposals_and_tokens(
         if proposals:
             with connect(team=team_id) as conn:
                 for prop in proposals:
-                    if verified:
+                    # Only auto-apply low-risk state_fact proposals on DKIM-verified replies when no untrusted
+                    # documents were retrieved during the turn; high-impact mutations always wait for user review.
+                    can_auto = verified and not read_untrusted and prop.get("kind") in _AUTO_APPLY_KINDS
+                    if can_auto:
                         try:
                             applied_res = apply_proposal(conn, prop["id"])
                         except (NotFoundError, ConflictError, CorrectionError):
@@ -651,7 +750,9 @@ async def process_waiting(now: datetime | None = None, *, llm=None) -> int:
             notes: list[str] = []
             pending_specs: list[tuple[str, dict]] = []
             proposals: list[dict] = []
+            read_untrusted = False
             agent_error: str | None = None
+            allow_corr = os.environ.get("ALLOW_CORRECTIONS", "on").strip().lower() not in ("0", "false", "off", "no")
 
             if text:
                 content = we["content"] or {}
@@ -666,12 +767,14 @@ async def process_waiting(now: datetime | None = None, *, llm=None) -> int:
                         history=history,
                         conn=conn,
                         llm=llm,
-                        allow_corrections=True,
+                        allow_corrections=allow_corr,
                         today=today,
                         extra_tools=extra_tools,
                         record_content=False,
                     ):
-                        if event.get("type") == "proposal" and event.get("proposal"):
+                        if event.get("type") == "step" and event.get("tool") in _UNTRUSTED_READ_TOOLS:
+                            read_untrusted = True
+                        elif event.get("type") == "proposal" and event.get("proposal"):
                             proposals.append(event["proposal"])
                         elif event.get("type") == "error":
                             agent_error = str(event.get("ending") or "error")
@@ -685,6 +788,7 @@ async def process_waiting(now: datetime | None = None, *, llm=None) -> int:
 
             applied_ids, applied_cards, waiting_ids, pending_actions = await asyncio.to_thread(
                 _finalize_proposals_and_tokens, team_id, user["id"], bool(row["verified"]), proposals, pending_specs,
+                read_untrusted=read_untrusted,
             )
 
             result_payload: dict = {"files": files, "applied": applied_ids, "waiting": waiting_ids}

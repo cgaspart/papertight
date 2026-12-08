@@ -18,10 +18,16 @@ SOURCE = Path(__file__).parent.parent / "docker" / "sql-sandbox" / "sandbox.py"
 def sandbox(monkeypatch, tmp_path):
     monkeypatch.setenv("SANDBOX_CACHE", str(tmp_path))
     monkeypatch.setenv("SQL_SANDBOX_URL", "http://sql-sandbox")
+    monkeypatch.setenv("SQL_SANDBOX_SECRET", "test-sandbox-secret")
     spec = importlib.util.spec_from_file_location("sandbox", SOURCE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    monkeypatch.setattr(sandbox_client, "_client", lambda: TestClient(module.app, base_url="http://sql-sandbox"))
+    monkeypatch.setattr(
+        sandbox_client,
+        "_client",
+        lambda: TestClient(module.app, base_url="http://sql-sandbox",
+                           headers={"authorization": "Bearer test-sandbox-secret"}),
+    )
     return module
 
 
@@ -167,7 +173,7 @@ def test_the_client_sends_the_bearer(monkeypatch):
 
 
 def test_a_snapshot_with_a_strange_name_or_type_is_refused(sandbox, tmp_path):
-    c = TestClient(sandbox.app)
+    c = TestClient(sandbox.app, headers={"authorization": "Bearer test-sandbox-secret"})
     strange = (("x", {"a": "VARCHAR}) as t; drop"}), ("x", {"a; drop": "VARCHAR"}), ("x\" (", {"a": "JSON"}))
     for name, columns in strange:
         with pytest.raises(ValueError):

@@ -26,6 +26,7 @@ from starlette.routing import Route
 
 MAX_ROWS = 200
 MAX_CHARS = 12_000
+MAX_SNAPSHOT_BYTES = 64 << 20
 CACHE_BYTES = 200 * 1024 * 1024
 IDLE_S = 10 * 60
 QUERIES_AT_ONCE = 2
@@ -38,8 +39,9 @@ WORKER_ENV = {"MALLOC_ARENA_MAX": "1"}  # and nothing else: the query never sees
 REFUSED = "error: only one read-only statement (select, with, values, table or from) runs here"
 STOPPED = "error: query exceeded time or memory limit"
 SETTINGS = ("LOAD json", "SET threads = 1", "SET memory_limit = '{memory_mb}MB'", "SET max_temp_directory_size = '0B'",
-            "SET enable_external_access = false", "SET autoinstall_known_extensions = false",
-            "SET allow_community_extensions = false", "SET lock_configuration = true")
+            "SET enable_external_access = false", "SET autoload_known_extensions = false",
+            "SET autoinstall_known_extensions = false", "SET allow_community_extensions = false",
+            "SET lock_configuration = true")
 NAME = re.compile(r"[a-z_][a-z0-9_]*")
 TYPE = re.compile(r"(BIGINT|INTEGER|VARCHAR|BOOLEAN|DOUBLE|JSON|DATE|TIMESTAMPTZ|DECIMAL\(\d{1,2},\d{1,2}\))(\[\])?")
 _READS = re.compile(r"(select|with|values|table|from)\b", re.I)
@@ -161,9 +163,16 @@ _running: set[int] = set()  # teams with a query running
 
 
 def _refused(request: Request) -> JSONResponse | None:
-    secret = os.environ.get("SQL_SANDBOX_SECRET", "")
-    sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    if secret and not hmac.compare_digest(sent.encode(), secret.encode()):
+    secret = os.environ.get("SQL_SANDBOX_SECRET", "").strip()
+    if not secret:
+        if os.environ.get("SQL_SANDBOX_ALLOW_UNAUTH") == "1":
+            return None
+        return JSONResponse({"error": "unauthorized"}, 401)
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        return JSONResponse({"error": "unauthorized"}, 401)
+    sent = auth[len("Bearer "):].strip()
+    if not hmac.compare_digest(sent.encode(), secret.encode()):
         return JSONResponse({"error": "unauthorized"}, 401)
     return None
 
@@ -171,7 +180,12 @@ def _refused(request: Request) -> JSONResponse | None:
 async def snapshot(request: Request) -> JSONResponse:
     if refusal := _refused(request):
         return refusal
-    raw = await request.body()
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > MAX_SNAPSHOT_BYTES:
+            return JSONResponse({"error": "snapshot_too_large"}, 413)
+    raw = bytes(buf)
     async with _build_lock:  # one build at a time: the container has one CPU, and two of one team would share a .tmp
         await asyncio.to_thread(_build, raw)
     return JSONResponse({"ok": True})

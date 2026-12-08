@@ -481,4 +481,5 @@ def dashboard(
         "url": url, "export_url": export_url, "trace_url": trace_url,
         "before_id": before_id, "after_id": after_id, "gpu_js_path": GPU_JS_PATH,
         "notice": getattr(request.state, "people_notice", None), "own_team": own_team,
+        "admin_csrf": admin_people.csrf_token(request),
     }, headers=PAGE_HEADERS)

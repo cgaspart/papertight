@@ -268,17 +268,35 @@ def can_send(to: str, kind: str) -> bool:
     return n["hour"] < PER_ADDRESS_HOUR and n["address_day"] < PER_ADDRESS_DAY
 
 
+MAIL_LOG_LOCK = 4249
+
+
+def _mail_lock_key(to_hash: str, kind: str) -> int:
+    digest = hashlib.sha256(f"{kind}:{to_hash}".encode()).hexdigest()
+    return int(digest[:8], 16) - 2**31
+
+
 def send_logged_with_id(kind: str, to: str, subject: str, text: str, html: str, **extra) -> tuple[str, str | None]:
-    """Caps, logs and sends a pre-rendered email. Returns (status, resend_id)."""
-    # ponytail: two sends racing past a cap can both go out; a row lock per address if that ever matters.
+    """Atomically reserves a mail_log slot under a per-(address, kind) lock, sends, and records the result."""
     to = to.strip().lower()
     if not mail_out.configured():
         return "off", None
-    with connect() as conn:
+    to_h = address_hash(to)
+    with connect() as conn, conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(%s, %s)", [MAIL_LOG_LOCK, _mail_lock_key(to_h, kind)])
         conn.execute("delete from mail_log where sent_at < now() - interval '30 days'")
-    if not can_send(to, kind):
-        telemetry.record("mail.limited", kind=kind)
-        return "limited", None
+        n = conn.execute("""
+            select count(*) filter (where sent_at > now() - interval '1 hour') as hour,
+                   count(*) as address_day
+            from mail_log where to_hash = %s and kind = %s and sent_at > now() - interval '1 day'""",
+            [to_h, kind]).fetchone()
+        if n["hour"] >= PER_ADDRESS_HOUR or n["address_day"] >= PER_ADDRESS_DAY:
+            telemetry.record("mail.limited", kind=kind)
+            return "limited", None
+        log_id = conn.execute(
+            "insert into mail_log (kind, to_hash) values (%s, %s) returning id",
+            [kind, to_h],
+        ).fetchone()["id"]
     resend_id = error = status = None
     try:
         resend_id = mail_out.send(to, subject, text, html, **extra) if extra else mail_out.send(to, subject, text, html)
@@ -286,8 +304,7 @@ def send_logged_with_id(kind: str, to: str, subject: str, text: str, html: str, 
         error = str(exc)[:500]
         status = exc.code if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
     with connect() as conn:
-        conn.execute("insert into mail_log (kind, to_hash, resend_id, error) values (%s, %s, %s, %s)",
-                     (kind, address_hash(to), resend_id, error))
+        conn.execute("update mail_log set resend_id = %s, error = %s where id = %s", [resend_id, error, log_id])
     if error is None:
         telemetry.record("mail.sent", kind=kind)
         return "sent", resend_id

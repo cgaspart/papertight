@@ -31,13 +31,33 @@ def request_body(png: bytes) -> dict:
     }
 
 
+_MAX_FRONT_MATTER_CHARS = 16_384
+
+
+class _NoAliasSafeLoader(yaml.SafeLoader):
+    def fetch_anchor(self):
+        raise yaml.YAMLError("YAML anchors are not allowed")
+
+    def fetch_alias(self):
+        raise yaml.YAMLError("YAML aliases are not allowed")
+
+
 def parse_page(content: str) -> tuple[dict, str]:
     """The YAML front matter between the first two `---` lines, then the page text."""
     content = content.strip()
     if not content.startswith("---"):
         return {}, content
-    _, front, text = content.split("---", 2)
-    return yaml.safe_load(front) or {}, text.strip()
+    parts = content.split("---", 2)
+    if len(parts) < 3:
+        return {}, content
+    _, front, text = parts
+    if len(front) > _MAX_FRONT_MATTER_CHARS:
+        return {}, text.strip()
+    try:
+        meta = yaml.load(front, Loader=_NoAliasSafeLoader)
+    except yaml.YAMLError:
+        meta = None
+    return meta if isinstance(meta, dict) else {}, text.strip()
 
 
 def _read(png: bytes, base_url: str, post) -> tuple[dict, str]:

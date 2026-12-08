@@ -20,6 +20,15 @@ _names = entity_names
 _merge = merge_identifiers
 _money = money_decimal
 _currency = currency_code
+_SAFE_LABEL = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+
+
+def _safe_label(value, *, default: str) -> str:
+    """Normalizes LLM-emitted type/predicate labels and rejects prompt-injection strings or control chars."""
+    if not isinstance(value, str):
+        return default
+    raw = re.sub(r"[ \t]+", "_", value.strip().lower())
+    return raw if _SAFE_LABEL.fullmatch(raw) else default
 
 
 def direction_of(parties: list[dict]) -> str | None:
@@ -176,7 +185,7 @@ def _resolve(conn: Connection, document_id: int, me: list[dict]) -> None:
     if doc["extraction"].get("truncated"):
         fields["truncated"] = True
     occurred = parse_when(out.get("occurred_at"))
-    doc_type = re.sub(r"\s+", "_", (out.get("type") or "other").strip().lower())
+    doc_type = _safe_label(out.get("type"), default="other")
     record = conn.execute(
         """insert into records (document_id, type, occurred_at, counterparty, own_entity, direction, amount_net,
                                 amount_tax, amount_gross, currency, fields, sources, stable_key)
@@ -227,7 +236,8 @@ def _resolve(conn: Connection, document_id: int, me: list[dict]) -> None:
     fact_counts: Counter[str] = Counter()
     for f in out.get("facts") or []:
         subject = named(f.get("subject"))
-        if subject is None or not (f.get("predicate") or "").strip():
+        predicate = _safe_label(f.get("predicate"), default="")
+        if subject is None or not predicate:
             continue
         sig = fact_signature(f)
         key = f"doc:{sha}:fact:{sig}:{fact_counts[sig]}"
@@ -238,17 +248,18 @@ def _resolve(conn: Connection, document_id: int, me: list[dict]) -> None:
             """insert into facts (subject, predicate, object, title, value, translations, happens_at, stated_at,
                                   record_id, source, stable_key)
                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            [subject, f["predicate"].strip().lower(), named(f.get("object")), title, value,
+            [subject, predicate, named(f.get("object")), title, value,
              Jsonb(translations) if translations else None, parse_when(f.get("happens_at")), stated, record,
              ref(f.get("ref")), key])
 
     for link in out.get("links") or []:
         a, b = named(link.get("from")), named(link.get("to"))
-        if a is None or b is None or a == b or not (link.get("type") or "").strip():
+        link_type = _safe_label(link.get("type"), default="")
+        if a is None or b is None or a == b or not link_type:
             continue
         conn.execute("""insert into links (type, from_entity, to_entity, record_id, source)
                         values (%s, %s, %s, %s, %s)""",
-                     [link["type"].strip().lower(), a, b, record, ref(link.get("ref"))])
+                     [link_type, a, b, record, ref(link.get("ref"))])
 
 
 def resolve_document(conn: Connection, document_id: int) -> None:

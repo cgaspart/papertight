@@ -474,7 +474,7 @@ def _upsert_billing(
              plan, interval, status, cancel_at_period_end, current_period_end, last_event_at, started_at, updated_at
            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
            on conflict (team_id) do update set
-             polar_customer_id = coalesce(excluded.polar_customer_id, team_billing.polar_customer_id),
+             polar_customer_id = coalesce(team_billing.polar_customer_id, excluded.polar_customer_id),
              polar_subscription_id = coalesce(excluded.polar_subscription_id, team_billing.polar_subscription_id),
              polar_product_id = coalesce(excluded.polar_product_id, team_billing.polar_product_id),
              plan = excluded.plan,
@@ -813,6 +813,19 @@ def handle_webhook(admin_conn: Connection, raw_body: bytes, headers: dict[str, s
             return {"status": "unmatched", "event_type": event_type}
 
         existing = _billing_row(admin_conn, team_id)
+        if (linked_by == "email" and existing and existing["polar_customer_id"]
+                and polar_customer_id and existing["polar_customer_id"] != polar_customer_id):
+            _record_event_result(
+                admin_conn,
+                webhook_id=webhook_id,
+                team_id=team_id,
+                polar_customer_id=polar_customer_id,
+                polar_subscription_id=polar_subscription_id,
+                summary={"ignored": True, "reason": "customer_mismatch"},
+            )
+            telemetry.record("billing.webhook_customer_mismatch", level="warning",
+                             team_id=team_id, event_type=event_type, webhook_id=webhook_id)
+            return {"status": "ignored", "reason": "customer_mismatch", "team_id": team_id}
         if existing and existing["last_event_at"] and event_ts < existing["last_event_at"]:
             _record_event_result(
                 admin_conn,

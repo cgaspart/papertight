@@ -25,6 +25,7 @@ from classeur.sandbox_client import EXAMPLES, JOINS, JSON_KEYS, NOTES, SNAPSHOT
 
 JOBS_DIR = Path(os.environ.get("XLSX_JOBS_DIR", "/jobs"))
 JOB_LOCK = 4247  # All requests share one inbox, protected by a transaction-scoped lock.
+LOCK_WAIT_S = 30  # Bound wait so one slow job cannot pile up database connections indefinitely.
 POLL_S = 0.1  # Let the supervisor publish its result without busy waiting.
 STARTUP_GRACE_S = 20  # Allow the supervisor time to pick up the job and clean up.
 BATCH_ROWS = 1000  # Insert one batch at a time to limit Python's conversion overhead.
@@ -39,13 +40,69 @@ EOMONTH EDATE DATEDIF NETWORKDAYS LEFT RIGHT MID LEN UPPER LOWER TRIM CONCAT CON
 HLOOKUP XLOOKUP INDEX MATCH XMATCH SUBTOTAL UNIQUE FILTER SORT SEQUENCE LET
 """.split())
 DENIED_PREFIXES = ("xl/externallinks/", "xl/querytables/", "xl/activex/", "xl/embeddings/", "customui/",
-                   "xl/macrosheets/", "xl/webextensions/", "xl/richdata/")
+                   "customxml/", "xl/macrosheets/", "xl/dialogsheets/", "xl/webextensions/", "xl/richdata/",
+                   "xl/pivotcache/", "xl/pivottables/")
 DENIED_CONTENT_TYPES = ("macroenabled", "vbaproject", "activex", "oleobject", "externallink", "querytable",
-                        "webextension", "richvalue")
+                        "webextension", "richvalue", "connections", "macrosheet", "dialogsheet", "datamashup")
+ALLOWED_CONTENT_TYPES = frozenset({
+    "application/xml",
+    "application/vnd.openxmlformats-package.relationships+xml",
+    "application/vnd.openxmlformats-package.core-properties+xml",
+    "application/vnd.openxmlformats-officedocument.extended-properties+xml",
+    "application/vnd.openxmlformats-officedocument.custom-properties+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedstrings+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.calcchain+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetmetadata+xml",
+    "application/vnd.openxmlformats-officedocument.drawing+xml",
+    "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+    "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml",
+    "application/vnd.openxmlformats-officedocument.theme+xml",
+    "application/vnd.openxmlformats-officedocument.vmldrawing",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/bmp",
+    "image/webp",
+})
+ALLOWED_REL_PREFIXES = frozenset({
+    "http://schemas.openxmlformats.org/officedocument/2006",
+    "http://schemas.openxmlformats.org/package/2006",
+    "http://purl.oclc.org/ooxml/officedocument",
+    "http://purl.oclc.org/ooxml/package",
+})
+ALLOWED_REL_SUFFIXES = frozenset({
+    "officedocument",
+    "worksheet",
+    "chartsheet",
+    "styles",
+    "sharedstrings",
+    "calcchain",
+    "theme",
+    "table",
+    "comments",
+    "vmldrawing",
+    "drawing",
+    "chart",
+    "chartusershapes",
+    "image",
+    "sheetmetadata",
+    "hyperlink",
+    "metadata/core-properties",
+    "extended-properties",
+    "custom-properties",
+    "metadata/thumbnail",
+})
 XML_SUFFIXES = (".xml", ".rels", ".vml")
 FORMULA_TAGS = {"f", "formula", "formula1", "formula2", "calculatedColumnFormula", "totalsRowFormula", "definedName"}
 FUNCTION = re.compile(r"([A-Z_][A-Z0-9._]*)\s*\(")
 _ALLOWED_ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+_UNSAFE_TARGET_SCHEMES = ("http:", "https:", "file:", "ftp:", "smb:", "mailto:", "javascript:", "data:")
 HYPERLINK_TYPES = {
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
     "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink",
@@ -60,6 +117,8 @@ class RunResult:
     error: str | None = None
     stdout: str = ""
     problems: list[str] = field(default_factory=list)
+    data_version: int | None = None
+    sources: list[int] | None = None
 
 
 def enabled() -> bool:
@@ -123,12 +182,17 @@ def _sheet_rows(conn: Connection, copy, folder: Path) -> int:
     return count
 
 
-def build_snapshot(conn: Connection, path: Path) -> dict[str, int]:
+def build_snapshot(conn: Connection, path: Path, *, meta: dict | None = None) -> dict[str, int]:
     counts = {}
     start_snapshot = conn.info.transaction_status == TransactionStatus.IDLE
     with conn.transaction(), duckdb.connect(str(path), config={"threads": 1}) as copy:
         if start_snapshot:
             conn.execute("set transaction isolation level repeatable read")
+        if meta is not None:
+            ver_row = conn.execute("select data_version from teams where id = current_team()").fetchone()
+            if ver_row is not None:
+                meta["data_version"] = ver_row["data_version"]
+            meta["sources"] = [r["id"] for r in conn.execute("select id from documents order by id")]
         for name, (select, types) in SNAPSHOT.items():
             columns = ", ".join(f'"{column}" {kind}' for column, kind in types.items())
             copy.execute(f'create table "{name}" ({columns})')
@@ -204,9 +268,11 @@ def _strip_excel_literals(formula: str) -> tuple[str, bool]:
                     i += 1
                     break
                 i += 1
-            if closed and i < n and formula[i] == "!":
+            if closed and i < n and formula[i] in ("!", "#"):
                 sheet_inner = formula[start:end]
-                if "[" in sheet_inner or "]" in sheet_inner or "|" in sheet_inner:
+                if ("[" in sheet_inner or "]" in sheet_inner or "|" in sheet_inner
+                        or "://" in sheet_inner or "\\\\" in sheet_inner or "#" in sheet_inner
+                        or formula[i] == "#"):
                     external = True
                 out.append("''")
             else:
@@ -223,7 +289,7 @@ def _strip_excel_literals(formula: str) -> tuple[str, bool]:
 
 def _formula_problem(value: str) -> str | None:
     expression, external = _strip_excel_literals(value)
-    if external or "[" in expression or "|" in expression:
+    if external or "[" in expression or "|" in expression or "://" in expression or "\\\\" in expression:
         return "external workbook reference or DDE formula"
     for function in FUNCTION.findall(expression.upper()):
         short = function.removeprefix("_XLFN.").removeprefix("_XLWS.")
@@ -260,16 +326,37 @@ def _xml_problem(file, base_url: str, allowed_urls: frozenset[str] = frozenset()
             if formula_text:
                 if problem := _formula_problem(formula_text):
                     return problem
+        if tag == "cfvo" and element.get("type", "").strip().lower() == "formula":
+            if problem := _formula_problem(element.get("val", "")):
+                return problem
+        if tag in ("calculatedField", "calculatedItem") and element.get("formula"):
+            if problem := _formula_problem(element.get("formula", "")):
+                return problem
         if tag == "Relationship":
-            target = element.get("Target", "")
-            if element.get("TargetMode", "").lower() == "external":
+            target = element.get("Target", "").strip()
+            target_mode = element.get("TargetMode", "").strip().lower()
+            rel_type = element.get("Type", "").strip()
+            if "/relationships/" not in rel_type:
+                return "unsafe workbook relationship type"
+            rel_prefix, rel_suffix = rel_type.lower().split("/relationships/", 1)
+            if rel_prefix not in ALLOWED_REL_PREFIXES or rel_suffix not in ALLOWED_REL_SUFFIXES:
+                return "unsafe workbook relationship type"
+            if target_mode == "external":
                 link = (target.startswith("mailto:") or target in allowed_urls
                         or bool(base_url and target.startswith(base_url + "/")))
-                if not link or element.get("Type") not in HYPERLINK_TYPES:
+                if not link or rel_type not in HYPERLINK_TYPES:
                     return "external relationship is not an allowed hyperlink"
+            elif target_mode in ("", "internal"):
+                low_target = target.lower()
+                if ("://" in low_target or "\\" in low_target or "%" in low_target
+                        or low_target.startswith(_UNSAFE_TARGET_SCHEMES)):
+                    return "internal relationship has an unsafe target"
+            else:
+                return "relationship has an unknown target mode"
         if tag in ("Default", "Override"):
             content_type = element.get("ContentType", "").partition(";")[0].strip().lower()
-            if any(kind in content_type for kind in DENIED_CONTENT_TYPES):
+            if (any(kind in content_type for kind in DENIED_CONTENT_TYPES)
+                    or content_type not in ALLOWED_CONTENT_TYPES):
                 return "unsafe workbook content type"
             if content_type.endswith(("+xml", "/xml")):
                 name = element.get("PartName", "." + element.get("Extension", ""))
@@ -282,7 +369,80 @@ def _xml_problem(file, base_url: str, allowed_urls: frozenset[str] = frozenset()
     return None
 
 
-def validate_xlsx(data: bytes, base_url: str, allowed_urls: tuple[str, ...] = ()) -> list[str]:
+def _verify_trace_sheet(workbook: zipfile.ZipFile, parts_by_lower: dict[str, zipfile.ZipInfo], budget: list[int],
+                        expected_title: str, expected_code: str) -> str | None:
+    """Host-side check that the expected trace sheet exists and carries the exact code lines that were executed."""
+    want_title = expected_title[:31]
+    wb_part = parts_by_lower.get("xl/workbook.xml")
+    rels_part = parts_by_lower.get("xl/_rels/workbook.xml.rels")
+    if wb_part is None or rels_part is None:
+        return "missing trace sheet metadata"
+    rel_id = None
+    with workbook.open(wb_part) as f:
+        root = ElementTree.parse(_BoundedStream(f, budget)).getroot()
+        for el in root.iter():
+            if el.tag.rsplit("}", 1)[-1] == "sheet" and el.get("name") == want_title:
+                for k, v in el.attrib.items():
+                    if k == "id" or k.endswith("}id"):
+                        rel_id = v
+                        break
+                if rel_id:
+                    break
+    if not rel_id:
+        return "missing required trace sheet"
+    target = None
+    with workbook.open(rels_part) as f:
+        root = ElementTree.parse(_BoundedStream(f, budget)).getroot()
+        for el in root.iter():
+            if el.tag.rsplit("}", 1)[-1] == "Relationship" and el.get("Id") == rel_id:
+                target = el.get("Target", "").strip()
+                break
+    if not target:
+        return "missing trace sheet target"
+    sheet_path = target.lstrip("/") if target.startswith("/") else f"xl/{target.lstrip('./')}"
+    sheet_part = parts_by_lower.get(sheet_path.lower())
+    if sheet_part is None:
+        return "missing trace worksheet part"
+    shared: list[str] = []
+    ss_part = parts_by_lower.get("xl/sharedstrings.xml")
+    if ss_part is not None:
+        with workbook.open(ss_part) as f:
+            root = ElementTree.parse(_BoundedStream(f, budget)).getroot()
+            for el in root:
+                if el.tag.rsplit("}", 1)[-1] == "si":
+                    shared.append("".join(t.text or "" for t in el.iter() if t.tag.rsplit("}", 1)[-1] == "t"))
+    col_a: dict[int, str] = {}
+    with workbook.open(sheet_part) as f:
+        root = ElementTree.parse(_BoundedStream(f, budget)).getroot()
+        for cell in root.iter():
+            if cell.tag.rsplit("}", 1)[-1] != "c":
+                continue
+            ref = cell.get("r", "")
+            if not (ref.startswith("A") and ref[1:].isdecimal()):
+                continue
+            row_num = int(ref[1:])
+            ctype = cell.get("t", "")
+            if ctype == "s":
+                v = next((c.text for c in cell if c.tag.rsplit("}", 1)[-1] == "v"), None)
+                if v is not None and v.isdecimal() and int(v) < len(shared):
+                    col_a[row_num] = shared[int(v)]
+            elif ctype == "inlineStr":
+                col_a[row_num] = "".join(t.text or "" for t in cell.iter() if t.tag.rsplit("}", 1)[-1] == "t")
+            elif ctype == "str":
+                v = next((c.text or "" for c in cell if c.tag.rsplit("}", 1)[-1] == "v"), "")
+                col_a[row_num] = v
+    code_lines = expected_code.splitlines()
+    non_empty = [(i, line) for i, line in enumerate(code_lines) if line != ""]
+    if not non_empty:
+        return None
+    for start_row in (3, 4):
+        if all(col_a.get(start_row + i) == line for i, line in non_empty):
+            return None
+    return "trace sheet does not match executed code"
+
+
+def validate_xlsx(data: bytes, base_url: str, allowed_urls: tuple[str, ...] = (), *,
+                  expected_trace_title: str | None = None, expected_code: str | None = None) -> list[str]:
     if len(data) > MAX_XLSX_BYTES:
         return ["workbook exceeds 20 MB"]
     base_url = base_url.rstrip("/")
@@ -295,15 +455,16 @@ def validate_xlsx(data: bytes, base_url: str, allowed_urls: tuple[str, ...] = ()
             if len(parts) > MAX_PARTS or sum(part.file_size for part in parts) > MAX_EXPANDED_BYTES:
                 return ["expanded workbook is too large"]
             problems = []
-            names = set()
+            parts_by_lower: dict[str, zipfile.ZipInfo] = {}
             budget = [MAX_EXPANDED_BYTES]
             for part in parts:
                 if part.compress_type not in _ALLOWED_ZIP_METHODS:
                     return ["workbook uses an unsupported zip compression method"]
                 name = part.filename.lower()
-                if name in names or "\\" in name or any(segment in ("", ".", "..") for segment in name.split("/")):
+                if (name in parts_by_lower or "\\" in name or "%" in name
+                        or any(segment in ("", ".", "..") for segment in name.split("/"))):
                     return ["workbook has an ambiguous part name"]
-                names.add(name)
+                parts_by_lower[name] = part
                 if (name.startswith(DENIED_PREFIXES) or name == "xl/connections.xml"
                         or name.rsplit("/", 1)[-1] == "vbaproject.bin"):
                     problems.append(f"unsafe workbook part: {part.filename[:120]}")
@@ -311,6 +472,12 @@ def validate_xlsx(data: bytes, base_url: str, allowed_urls: tuple[str, ...] = ()
                     with workbook.open(part) as xml:
                         if problem := _xml_problem(_BoundedStream(xml, budget), base_url, extra):
                             problems.append(f"{part.filename[:120]}: {problem}")
+            if "[content_types].xml" not in parts_by_lower:
+                problems.append("workbook is missing [Content_Types].xml")
+            if not problems and expected_trace_title is not None and expected_code is not None:
+                if trace_problem := _verify_trace_sheet(workbook, parts_by_lower, budget,
+                                                        expected_trace_title, expected_code):
+                    problems.append(trace_problem)
             return problems
     except (zipfile.BadZipFile, ParseError, DefusedXmlException, RuntimeError, ValueError, OSError, zlib.error):
         return ["invalid XLSX zip or XML"]
@@ -321,13 +488,18 @@ def run(conn: Connection, code: str, *, timeout_s: int = 45, memory_mb: int = 76
         footer_text: str = "", footer_url: str = "") -> RunResult:
     timeout_s = max(1, min(60, timeout_s))
     with db.connect() as lock, lock.transaction():
-        lock.execute("select pg_advisory_xact_lock(%s, 0)", [JOB_LOCK])
+        lock_deadline = time.monotonic() + LOCK_WAIT_S
+        while not lock.execute("select pg_try_advisory_xact_lock(%s, 0) as ok", [JOB_LOCK]).fetchone()["ok"]:
+            if time.monotonic() >= lock_deadline:
+                return RunResult(False, reason="busy", error="the Excel sandbox is busy; try again shortly")
+            time.sleep(POLL_S)
         job_id = secrets.token_hex(16)
         temp = JOBS_DIR / f".tmp-{job_id}"
         job = JOBS_DIR / job_id
         try:
             temp.mkdir(mode=0o700)
-            build_snapshot(conn, temp / "data.duckdb")
+            snap_meta: dict = {}
+            build_snapshot(conn, temp / "data.duckdb", meta=snap_meta)
             (temp / "code.py").write_text(code, encoding="utf-8")
             (temp / "job.json").write_text(json.dumps({
                 "timeout_s": timeout_s, "memory_mb": memory_mb, "trace_title": trace_title, "trace_note": trace_note,
@@ -350,10 +522,12 @@ def run(conn: Connection, code: str, *, timeout_s: int = 45, memory_mb: int = 76
             with (job / "out.xlsx").open("rb") as output:
                 data = output.read(MAX_XLSX_BYTES + 1)
             allowed = (footer_url,) if footer_url else ()
-            if problems := validate_xlsx(data, base_url, allowed):
+            if problems := validate_xlsx(data, base_url, allowed,
+                                         expected_trace_title=trace_title, expected_code=code):
                 return RunResult(False, reason="unsafe", error="the workbook contains unsafe content",
                                  stdout=stdout, problems=problems)
-            return RunResult(True, xlsx=data, stdout=stdout)
+            return RunResult(True, xlsx=data, stdout=stdout,
+                             data_version=snap_meta.get("data_version"), sources=snap_meta.get("sources"))
         except FileNotFoundError:
             return RunResult(False, reason="unavailable", error="the Excel sandbox job or output is missing")
         except (OSError, duckdb.Error, ValueError, KeyError) as exc:
