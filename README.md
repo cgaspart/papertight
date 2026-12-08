@@ -1,36 +1,97 @@
-<p align="center">
-  <a href="https://papertight.app"><img src="web/public/og.jpg" alt="papertight. Drop in your paperwork. Ask it anything." width="720"></a>
-</p>
-
 <h1 align="center">papertight</h1>
 
 <p align="center">
-  <strong>The open-source AI document workspace for freelancers and small businesses.</strong><br>
-  Drop in invoices, contracts, bank statements, emails and scans. Ask anything, and every answer opens the exact line.
+  <strong>Self-hosted, 100% local AI document workspace for freelancers and small businesses.</strong><br>
+  Run Ollama or vLLM + Docling CPU OCR + Harrier embeddings on your own server. No document leaves your machine, and every answer clicks open the exact highlighted passage.
 </p>
 
 <p align="center">
-  <a href="https://papertight.app"><img alt="Hosted version on papertight.app" src="https://img.shields.io/badge/hosted%20version-papertight.app-3b82f6"></a>
-  <a href="https://papertight.app/demo"><img alt="Live demo, no sign-up" src="https://img.shields.io/badge/live%20demo-no%20sign--up-22c55e"></a>
-  <a href="https://github.com/cgaspart/papertight/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cgaspart/papertight/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
+  <a href="https://github.com/cgaspart/papertight/releases"><img alt="Release" src="https://img.shields.io/github/v/release/cgaspart/papertight?include_prereleases"></a>
+  <a href="https://github.com/cgaspart/papertight/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cgaspart/papertight/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://papertight.app/demo"><img alt="Live demo, no sign-up" src="https://img.shields.io/badge/live%20demo-no%20sign--up-22c55e"></a>
+  <a href="https://papertight.app"><img alt="Hosted in the EU" src="https://img.shields.io/badge/hosted%20(EU)-papertight.app-3b82f6"></a>
 </p>
 
 <p align="center">
-  <a href="https://papertight.app"><strong>Hosted version</strong></a> ·
-  <a href="https://papertight.app/demo">Live demo</a> ·
-  <a href="#quick-start">Self-host</a> ·
-  <a href="#screenshots">Screenshots</a> ·
+  <a href="#100-local-quick-start"><strong>100% local quick start</strong></a> ·
+  <a href="#what-you-can-do">What it does</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#faq">FAQ</a>
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="https://papertight.app/demo">Live demo</a>
 </p>
 
-> [!TIP]
-> **Rather not run a server?** The hosted version is available at **[papertight.app](https://papertight.app)**: the same papertight, run for you in the EU, with updates, backups, GPU OCR and a personal mail-in address handled. Free to start, no card needed. Try the [live demo](https://papertight.app/demo) first, no sign-up required.
+<p align="center">
+  <img src="docs/screenshots/citation-demo.gif" alt="Clicking numbered citations in papertight chat opens the exact highlighted passage and source document side by side" width="880">
+  <br>
+  <sub>Click any numbered citation in an answer to jump straight to the highlighted passage and original document.</sub>
+</p>
 
-papertight is an open-source, self-hosted document workspace. Upload invoices, bank statements, contracts, emails, spreadsheets and scans. It reads them into structured records you can browse and query, links bank payments to invoices, builds downloadable Excel reconciliations, and answers questions with one-click citations back to the original passages. It runs on your own server with Docker Compose, and can run fully local (CPU OCR, local embeddings, and a local LLM through Ollama or vLLM).
+Stop feeding your invoices, contracts, and bank statements to ChatGPT or Claude every time you need an answer. **papertight** is an AGPL-3.0, Docker Compose document workspace that reads every file once, extracts structured records and counterparties, matches bank lines to invoices, builds downloadable Excel reconciliations, and answers questions with one-click source verification.
 
-![The papertight home screen with a file drop target, chat prompt, and recently added documents](docs/screenshots/home.png)
+## 100% local quick start
+
+By default, `.env.example` runs **completely locally** with zero cloud API calls:
+
+- **LLM (chat & extraction):** Ollama or vLLM on your host or LAN (`LLM_BASE_URL=http://host.docker.internal:11434/v1`)
+- **OCR & parsing:** Docling on CPU (`LOCAL_OCR=on`, no GPU needed) + built-in Factur-X / ZUGFeRD XML extraction
+- **Embeddings & search:** Microsoft Harrier 0.6B (`Q8_0` GGUF) served locally by `llama.cpp` + PostgreSQL 17 `pgvector` and full-text search
+
+You need Docker with Compose and a local OpenAI-compatible model server (Ollama or vLLM).
+
+```sh
+# 1. Pull a local tool-calling model (32k+ context recommended)
+ollama pull qwen3:14b
+
+# 2. Clone and start papertight (defaults to local Ollama + Docling + Harrier)
+git clone https://github.com/cgaspart/papertight.git
+cd papertight
+cp .env.example .env
+docker compose up -d --build
+```
+
+Open [http://localhost:8000](http://localhost:8000). On first startup, the `embed` container automatically downloads and converts the pinned `microsoft/harrier-oss-v1-0.6b` GGUF model. No document leaves your server.
+
+> [!NOTE]
+> **Linux hosts with Ollama:** `docker-compose.yml` maps `host.docker.internal` to the host gateway automatically. Make sure Ollama listens on the Docker bridge (for example `OLLAMA_HOST=0.0.0.0`) or set `LLM_BASE_URL` in `.env` to your server's LAN IP.
+
+### Create your admin account
+
+Self-hosted installs are **invite-only by default** (`ALLOW_SIGNUPS=off`). Create a one-time invite link, open the printed URL, and pick a password (at least 10 characters):
+
+```sh
+docker compose exec -T app python -m classeur.accounts invite "Admin" admin@example.com --admin
+```
+
+Omit `--admin` for a regular user. Each invite creates a new team by default; pass `--team TEAM_ID` to join an existing team (`python -m classeur.accounts list` shows team IDs).
+
+### Try the sample workspace (no LLM required)
+
+To explore a pre-populated fictional workspace before configuring a model, run the demo seeder against a disposable local instance:
+
+```sh
+docker compose exec -T app python -m tests.seed_demo
+```
+
+It prints synthetic credentials and writes them to `/data/demo-seed.json`. Sign in to browse **Documents**, **Companies & people**, and bank statement invoice links.
+
+### Prefer a cloud LLM instead?
+
+If your server has no GPU for local inference, point `.env` at OpenRouter (zero-data-retention routing enabled by default) or OpenAI:
+
+```dotenv
+# OpenRouter (zero data retention, DeepSeek default)
+LLM_BASE_URL=https://openrouter.ai/api/v1
+OPENROUTER_API_KEY=sk-or-...
+CHAT_MODEL=
+EXTRACT_CONCURRENCY=8
+
+# Or OpenAI
+# LLM_BASE_URL=https://api.openai.com/v1
+# LLM_API_KEY=sk-...
+# CHAT_MODEL=gpt-4.1-mini
+```
 
 ## What you can do
 
@@ -47,58 +108,33 @@ papertight is an open-source, self-hosted document workspace. Upload invoices, b
 - **Documents**: PDFs, Word (`.docx`), Apple Pages (`.pages`), PowerPoint (`.pptx`), HTML, Markdown, plain text, plus embedded Factur-X and ZUGFeRD XML inside PDFs.
 - **Data**: Excel (`.xlsx`, `.xlsm`, `.xls`), CSV, and JSON.
 - **Mail**: EML messages and MBOX archives, with supported attachments filed automatically.
-- **Scans and images**: Scanned PDF pages without a text layer, PNG, JPEG, and WebP (via local CPU OCR or optional GPU OCR).
+- **Scans and images**: Scanned PDF pages without a text layer, PNG, JPEG, and WebP (via local Docling CPU OCR or optional GPU OCR).
 
-## Hosted or self-hosted?
+## Architecture
 
-| | [papertight.app](https://papertight.app) (hosted) | Self-hosted (this repository) |
-|---|---|---|
-| **Setup** | Sign up in a minute | Docker Compose on your own server |
-| **Updates, backups, OCR** | Handled for you, GPU OCR included | You run them (CPU OCR works out of the box) |
-| **Email in** | A personal `@in.papertight.app` address (paid plans) | Your own domain with the `mail-in` profile |
-| **AI models** | Zero-data-retention models, included | Any OpenAI-compatible endpoint, including local Ollama or vLLM |
-| **Where data lives** | Encrypted, hosted in the EU | Wherever you run it |
-| **Price** | Free to start, no card | Free under AGPL-3.0, you pay your own server and LLM |
+The React and TypeScript frontend talks to a Python 3.12 FastAPI app. PostgreSQL 17 with `pgvector` stores team-isolated records, jobs, and search vectors (enforced with row-level security). Original files live under `DATA_DIR/files`.
 
-Both run the same core application: papertight.app adds hosting, billing and support around the code in this repository.
-
-## Quick start
-
-You need Docker with Compose.
-
-```sh
-git clone https://github.com/cgaspart/papertight.git
-cd papertight
-cp .env.example .env
+```mermaid
+flowchart LR
+    Web["React UI"] <-->|"JSON & NDJSON"| API["FastAPI"]
+    API <-->|"Sessions, records, jobs"| DB[("PostgreSQL + pgvector")]
+    API --> Files["Original files"]
+    DB <-->|"Claim jobs & save results"| Workers["Parse, OCR & extract workers"]
+    Files --> Workers
+    Workers -->|"Scans (local CPU or GPU)"| OCR["Docling CPU OCR / GPU OCR"]
+    Workers -->|"Structured extraction"| LLM["Ollama / vLLM / OpenAI-compatible LLM"]
+    API -->|"Chat & tool calls"| LLM
+    DB <-->|"Index passages"| Indexer["Embedding worker"]
+    Indexer --> Embed["Harrier 0.6B via llama.cpp"]
+    API -->|"Embed search query"| Embed
 ```
 
-Edit `.env` and set your LLM credentials (for example `OPENROUTER_API_KEY`, or `LLM_BASE_URL` + `LLM_API_KEY` + `CHAT_MODEL` for OpenAI, Ollama, or vLLM). Then start the stack:
+1. **Parse.** Uploads are stored by SHA-256 and queued. The `worker` extracts text, tables, Factur-X / ZUGFeRD XML, and email attachments into elements with page or sheet/row metadata.
+2. **OCR.** With `LOCAL_OCR=on` (default in `.env.example`), scanned PDFs and photos are read locally on CPU via Docling. For high-volume scanning, enable the optional `gpu-ocr` profile (`PaddleOCR-VL`, `LightOnOCR`, or `olmOCR`).
+3. **Extract and resolve.** The `extract` worker calls your configured LLM for structured records, facts, and parties. The resolver identifies counterparties, matches bank lines to invoices, and reapplies approved corrections.
+4. **Index and answer.** The `embed-worker` embeds passages with Harrier 0.6B via `llama.cpp`. Chat combines PostgreSQL full-text and vector retrieval with read-only team-scoped SQL and passage lookup.
 
-```sh
-docker compose up -d --build
-```
-
-Open [http://localhost:8000](http://localhost:8000). On first startup, the `embed` service downloads and converts the pinned `microsoft/harrier-oss-v1-0.6b` GGUF embedding model automatically.
-
-### Create your admin account
-
-Self-hosted installs are **invite-only by default** (`ALLOW_SIGNUPS=off`). Create a one-time invite link for your admin account, open the printed URL, and pick a password (at least 10 characters):
-
-```sh
-docker compose exec -T app python -m classeur.accounts invite "Admin" admin@example.com --admin
-```
-
-Omit `--admin` for a regular user. Each invite creates a new team by default; pass `--team TEAM_ID` to join an existing team (`python -m classeur.accounts list` shows team IDs).
-
-### Try the sample workspace
-
-To explore a pre-populated fictional workspace without needing an LLM key first, run the demo seeder against a disposable local instance:
-
-```sh
-docker compose exec -T app python -m tests.seed_demo
-```
-
-It prints a synthetic email and password and writes them to `/data/demo-seed.json`. Sign in and browse **Documents**, **Companies & people**, and bank statement invoice links.
+The internal Python package and default database retain the original `classeur` name.
 
 ## Screenshots
 
@@ -132,43 +168,17 @@ Captured from a local instance with synthetic sample data.
 
 </details>
 
-## Architecture
-
-The React and TypeScript frontend talks to a Python 3.12 FastAPI app. PostgreSQL 17 with `pgvector` stores team-isolated records, jobs, and search vectors (enforced with row-level security). Original files live under `DATA_DIR/files`.
-
-```mermaid
-flowchart LR
-    Web["React UI"] <-->|"JSON & NDJSON"| API["FastAPI"]
-    API <-->|"Sessions, records, jobs"| DB[("PostgreSQL + pgvector")]
-    API --> Files["Original files"]
-    DB <-->|"Claim jobs & save results"| Workers["Parse, OCR & extract workers"]
-    Files --> Workers
-    Workers -->|"Scans (local CPU or GPU)"| OCR["Docling OCR / GPU OCR"]
-    Workers -->|"Structured extraction"| LLM["OpenAI-compatible LLM"]
-    API -->|"Chat & tool calls"| LLM
-    DB <-->|"Index passages"| Indexer["Embedding worker"]
-    Indexer --> Embed["Harrier via llama.cpp"]
-    API -->|"Embed search query"| Embed
-```
-
-1. **Parse.** Uploads are stored by SHA-256 and queued. The `worker` extracts text, tables, and attachments into elements with page or sheet/row metadata.
-2. **OCR.** With `LOCAL_OCR=on` (default in `.env.example`), scanned PDFs and photos are read locally on CPU via Docling. For high-volume scanning, enable the optional `gpu-ocr` profile (`PaddleOCR-VL`, `LightOnOCR`, or `olmOCR`).
-3. **Extract and resolve.** The `extract` worker calls your configured LLM for structured records, facts, and parties. The resolver identifies counterparties, matches bank lines to invoices, and reapplies approved corrections.
-4. **Index and answer.** The `embed-worker` embeds passages with Harrier via `llama.cpp`. Chat combines PostgreSQL full-text and vector retrieval with read-only team-scoped SQL and passage lookup.
-
-The internal Python package and default database retain the original `classeur` name.
-
 ## Configuration
 
 See [`.env.example`](.env.example) for the complete list of settings.
 
-### LLM providers (OpenRouter, OpenAI, Ollama, vLLM)
+### LLM providers (Ollama, vLLM, OpenRouter, OpenAI)
 
 papertight uses any OpenAI-compatible Chat Completions endpoint that supports structured JSON outputs and tool calling:
 
-- **OpenRouter (default)**: set `OPENROUTER_API_KEY` (or `LLM_API_KEY`). Defaults to `deepseek/deepseek-v4.1-flash-1017` with zero-data-retention routing.
+- **Ollama / local vLLM (default in `.env.example`)**: set `LLM_BASE_URL=http://host.docker.internal:11434/v1` and `CHAT_MODEL=<your-model>` (for example `qwen3:14b`). OpenRouter-specific routing parameters are omitted automatically when `LLM_BASE_URL` is not OpenRouter.
+- **OpenRouter**: set `LLM_BASE_URL=https://openrouter.ai/api/v1`, `OPENROUTER_API_KEY=sk-or-...`, and leave `CHAT_MODEL` blank to use the default (`deepseek/deepseek-v4.1-flash-1017`) with zero-data-retention routing.
 - **OpenAI**: set `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_API_KEY=sk-...`, and `CHAT_MODEL=gpt-4.1-mini` (optionally `EXTRACT_MODEL`).
-- **Ollama / local vLLM**: set `LLM_BASE_URL=http://host.docker.internal:11434/v1` and `CHAT_MODEL=<your-model>`. OpenRouter-specific routing parameters are omitted automatically when `LLM_BASE_URL` is not OpenRouter.
 
 Off OpenRouter, `CHAT_MODEL` is required (chat and extraction wait until it is set), and `OPENROUTER_API_KEY` is never sent: use `LLM_API_KEY`. On OpenRouter, `LLM_PROVIDER_JSON` is merged over the default routing, so zero data retention stays on unless you override `zdr` or `data_collection` yourself.
 
@@ -182,6 +192,19 @@ Off OpenRouter, `CHAT_MODEL` is required (chat and extraction wait until it is s
 - **Encrypted S3 backups (`backup` profile)**: set `BACKUP_RECIPIENT` (an `age` public key) and `BACKUP_S3_*`, then run `docker compose --profile backup up -d`.
 - **Public hosting**: replace `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, and `AGENT_DB_PASSWORD` with private random values (the app refuses to start on the defaults once `PUBLIC_HOSTS` is set), set `PUBLIC_HOSTS`, and terminate HTTPS at your reverse proxy. `FORWARDED_ALLOW_IPS` trusts `127.0.0.1` and the Docker bridge range by default, which covers a proxy on the host or in another container. Set `APP_URL` when links must use another scheme or port (for example `http://nas.local:8000`).
 - **Secrets stay scoped**: Compose passes each service only the variables listed for it in `docker-compose.yml`, so a new setting must be added there to reach the containers.
+
+## Hosted or self-hosted?
+
+Prefer not to manage a server or local LLM? The hosted version at **[papertight.app](https://papertight.app)** runs the same core code in the EU with updates, backups, GPU OCR, and a personal mail-in address handled (free to start, no card needed, plus a [no-sign-up live demo](https://papertight.app/demo)).
+
+| | Self-hosted (this repository) | [papertight.app](https://papertight.app) (hosted) |
+|---|---|---|
+| **Setup** | Docker Compose on your own server | Sign up in a minute |
+| **AI models** | 100% local (Ollama / vLLM) or any OpenAI-compatible API | Zero-data-retention models, included |
+| **OCR & embeddings** | Local Docling CPU OCR + local Harrier via llama.cpp (optional GPU OCR) | GPU OCR + backups + updates handled for you |
+| **Email in** | Your own domain with the `mail-in` profile | Personal `@in.papertight.app` address (paid plans) |
+| **Where data lives** | 100% on your machine | Encrypted, hosted in the EU |
+| **Price** | Free under AGPL-3.0 | Free to start, no card |
 
 ## Development
 
@@ -221,25 +244,22 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T worker py
 ## FAQ
 
 ### What is papertight?
-papertight is an AI document workspace for freelancers and small businesses. It reads invoices, quotes, contracts, receipts, bank statements, spreadsheets and emails, files them as structured records, matches bank payments to invoices, and answers questions in plain language with citations that open the exact passage.
+papertight is an open-source AI document workspace for freelancers and small businesses. It reads invoices, quotes, contracts, receipts, bank statements, spreadsheets and emails, files them as structured records, matches bank payments to invoices, and answers questions in plain language with citations that open the exact passage.
 
-### Is papertight open source?
-Yes. The full application (backend, workers and web app) is released under the GNU AGPL-3.0 in this repository.
-
-### Is there a hosted version?
-Yes, at [papertight.app](https://papertight.app). It is free to start with no card, and runs the same core application, managed for you and hosted in the EU. A [live demo](https://papertight.app/demo) needs no sign-up.
-
-### Can it run without sending documents to a cloud AI?
-Yes. OCR (Docling on CPU) and search embeddings (Harrier through llama.cpp) already run locally. Point `LLM_BASE_URL` at Ollama or vLLM and no document leaves your server.
+### Can it run 100% locally without sending documents to any cloud AI?
+Yes, that is the default in `.env.example`. OCR (Docling on CPU), search embeddings (Harrier 0.6B through `llama.cpp`), and PostgreSQL `pgvector` all run inside Compose. Point `LLM_BASE_URL` at Ollama or vLLM and no document leaves your server.
 
 ### How is it different from uploading files to ChatGPT or Claude?
-A chat assistant works from the files you hand it in one conversation. papertight reads every document once and keeps it: each client and supplier gets a page, bank transfers are matched to invoices, corrections hold when documents are re-read, and every answer cites its source. You can also connect Claude, ChatGPT or another MCP client to your workspace, read-only.
+A chat assistant works from the files you hand it in one conversation. papertight reads every document once and keeps it: each client and supplier gets a page, bank transfers are matched to invoices, corrections hold when documents are re-read, and every answer links directly to the highlighted source passage. You can also connect Claude, ChatGPT or another MCP client to your workspace, read-only.
 
 ### Which files does it read?
 PDF, Word, Pages, PowerPoint, HTML, Markdown, text, Factur-X and ZUGFeRD e-invoices, Excel, CSV, JSON, EML and MBOX email (attachments included), and scanned PDFs or photos through OCR. See [Supported files](#supported-files).
 
 ### What do I need to self-host it?
-Docker with Compose and an OpenAI-compatible LLM (OpenRouter, OpenAI, Ollama or vLLM). No GPU is needed: scans are read on CPU, and on-demand GPU OCR is optional.
+Docker with Compose and either a local LLM server (Ollama or vLLM) or an OpenAI-compatible API key (OpenRouter or OpenAI). No GPU is required for OCR or embeddings: Docling OCR and Harrier run on CPU out of the box.
+
+### Is papertight open source?
+Yes. The full application (backend, workers and web app) is released under the GNU AGPL-3.0 in this repository.
 
 ## Further reading
 

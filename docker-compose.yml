@@ -1,7 +1,7 @@
-# Self-hosted papertight stack.
+# Self-hosted papertight stack (100% local by default: Ollama/vLLM + Docling CPU OCR + Harrier embeddings).
 #
 # Quick start:
-#   cp .env.example .env          # set passwords and LLM_API_KEY (or OPENROUTER_API_KEY / LLM_BASE_URL)
+#   cp .env.example .env          # defaults to local Ollama (or edit for vLLM / OpenRouter / OpenAI)
 #   docker compose up -d --build
 #
 # Optional profiles:
@@ -110,6 +110,7 @@ services:
 
   app:
     <<: *python
+    extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       <<: [*env, *gpu-env]
       LLM_API_KEY: ${LLM_API_KEY-}
@@ -150,6 +151,7 @@ services:
 
   extract:
     <<: *python
+    extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       <<: *env
       LLM_API_KEY: ${LLM_API_KEY-}
