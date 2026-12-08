@@ -1,5 +1,5 @@
 # Build the frontend once into /web/dist; FastAPI serves it from /app/web/dist.
-FROM node:22.23.2-slim AS web
+FROM node:26.14.0-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
