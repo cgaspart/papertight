@@ -12,7 +12,7 @@ xlsxwriter==3.3.5
 xlrd==2.0.2
 docling==2.156.0
 pypdfium2==5.15.2
-pypdf==7.3.0
+pypdf==7.3.1
 pyyaml==6.0.4
 defusedxml==0.7.1
 fpdf2==2.9.0
