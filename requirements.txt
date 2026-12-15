@@ -4,7 +4,7 @@ fastapi==0.165.2
 uvicorn==0.55.0
 jinja2==3.1.6
 python-multipart==0.0.34
-psycopg[binary]==3.3.9
+psycopg[binary]==3.3.10
 httpx==0.29.0
 httpcore==1.0.9  # classeur/oauth.py subclasses its network backend and stream: check them before an upgrade
 openpyxl==3.1.5
